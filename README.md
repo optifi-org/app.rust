@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # OptiFi Rust Native App (`app/rust`)
 
 `app/rust` (GitHub `optifi-org/app.rust`) is a pure-Rust native GPU dashboard for `core/engine`, built with **eframe / egui / egui_plot** and **Tokio** (zero WebView, zero React, zero Node.js).

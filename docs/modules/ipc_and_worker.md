@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # IPC & Async Worker Modules
 
 > Covers [constants.rs](../../src/config/constants.rs), [protocol.rs](../../src/ipc/protocol.rs), [mod.rs](../../src/ipc/mod.rs), [linux.rs](../../src/ipc/linux.rs), [windows.rs](../../src/ipc/windows.rs), [mock.rs](../../src/ipc/mock.rs), and [ipc_worker.rs](../../src/worker/ipc_worker.rs).

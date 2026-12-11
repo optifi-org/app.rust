@@ -1,3 +1,7 @@
+// Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+// Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+// External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
 use egui::{Color32, Frame, Margin, RichText, Rounding, Stroke, Ui};
 use egui_plot::{Line, Plot, PlotPoints};
 use std::collections::VecDeque;

@@ -1,3 +1,7 @@
+// Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+// Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+// External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
 mod config;
 mod ipc;
 mod state;
@@ -28,8 +32,10 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    let window_title = option_env!("OPTIFI_SERIES_TITLE").unwrap_or(APP_TITLE);
+
     eframe::run_native(
-        APP_TITLE,
+        window_title,
         native_options,
         Box::new(move |cc| {
             let worker_state = Arc::clone(&shared_state);

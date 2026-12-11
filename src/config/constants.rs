@@ -1,3 +1,7 @@
+// Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+// Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+// External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
 // Centralized constants matching core/engine (common/include/config/engine_constants.h)
 
 pub const APP_TITLE: &str = "OptiFi Core [Rust Native]";

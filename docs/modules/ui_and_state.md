@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # UI, State & Entrypoint Modules
 
 > Covers [dashboard_state.rs](../../src/state/dashboard_state.rs), [theme.rs](../../src/ui/theme.rs), [widgets.rs](../../src/ui/widgets.rs), [dashboard.rs](../../src/ui/dashboard.rs), and [main.rs](../../src/main.rs).

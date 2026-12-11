@@ -1,3 +1,7 @@
+// Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+// Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+// External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
 use crate::config::constants::{
     IPC_PREFIX_BRIDGE_STATS, IPC_PREFIX_MSG, IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST,
     IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY, IPC_CMD_SET_PERFORMANCE,
