@@ -1,0 +1,13 @@
+[package]
+name = "optifi-app-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust GPU-accelerated desktop dashboard for OptiFi Core Engine"
+
+[dependencies]
+async-trait = "0.1"
+eframe = "0.29"
+egui = "0.29"
+egui_plot = "0.29"
+rand = "0.8"
+tokio = { version = "1", features = ["full"] }
