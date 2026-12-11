@@ -11,11 +11,20 @@ use crate::ipc::create_platform_bridge;
 use crate::ipc::protocol::parse_ipc_line;
 use crate::state::dashboard_state::DashboardState;
 
+fn request_ui_repaint(ctx_slot: &Arc<Mutex<Option<egui::Context>>>) {
+    if let Ok(guard) = ctx_slot.lock() {
+        if let Some(ctx) = guard.as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
 pub async fn run_ipc_worker(
     state: Arc<Mutex<DashboardState>>,
     mut cmd_rx: mpsc::UnboundedReceiver<String>,
-    ctx: egui::Context,
+    ctx_slot: Arc<Mutex<Option<egui::Context>>>,
 ) {
+    eprintln!("[IPC] Worker loop started.");
     let mut bridge = create_platform_bridge();
     let mut batch_tick = interval(Duration::from_millis(UI_BATCH_INTERVAL_MS));
     batch_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -24,10 +33,11 @@ pub async fn run_ipc_worker(
         if !bridge.is_connected() {
             match bridge.connect().await {
                 Ok(()) => {
+                    eprintln!("[IPC] Connected to OptiFi Core Engine.");
                     if let Ok(mut s) = state.lock() {
                         s.set_connected(true);
                     }
-                    ctx.request_repaint();
+                    request_ui_repaint(&ctx_slot);
                 }
                 Err(err) => {
                     eprintln!(
@@ -37,9 +47,8 @@ pub async fn run_ipc_worker(
                     if let Ok(mut s) = state.lock() {
                         s.set_connected(false);
                     }
-                    ctx.request_repaint();
+                    request_ui_repaint(&ctx_slot);
 
-                    // Drain stale commands and keep 20Hz flush ticking while disconnected.
                     let reconnect_sleep = sleep(Duration::from_secs(IPC_RECONNECT_DELAY_SECS));
                     tokio::pin!(reconnect_sleep);
                     loop {
@@ -49,7 +58,7 @@ pub async fn run_ipc_worker(
                                 if let Ok(mut s) = state.lock() {
                                     s.flush_20hz_batch();
                                 }
-                                ctx.request_repaint();
+                                request_ui_repaint(&ctx_slot);
                             }
                             maybe_cmd = cmd_rx.recv() => {
                                 if maybe_cmd.is_none() {
@@ -58,7 +67,7 @@ pub async fn run_ipc_worker(
                                 if let Ok(mut s) = state.lock() {
                                     s.push_log("ERROR: Engine offline; command dropped".to_string());
                                 }
-                                ctx.request_repaint();
+                                request_ui_repaint(&ctx_slot);
                             }
                         }
                     }
@@ -83,7 +92,7 @@ pub async fn run_ipc_worker(
                         if let Ok(mut s) = state.lock() {
                             s.set_connected(false);
                         }
-                        ctx.request_repaint();
+                        request_ui_repaint(&ctx_slot);
                     }
                 }
             }
@@ -96,7 +105,7 @@ pub async fn run_ipc_worker(
                                 s.set_connected(false);
                                 s.push_log("ERROR: Failed to send command".to_string());
                             }
-                            ctx.request_repaint();
+                            request_ui_repaint(&ctx_slot);
                         } else if let Ok(mut s) = state.lock() {
                             s.push_log(format!("IPC: Sent '{}'", cmd.trim()));
                         }
@@ -108,7 +117,7 @@ pub async fn run_ipc_worker(
                 if let Ok(mut s) = state.lock() {
                     s.flush_20hz_batch();
                 }
-                ctx.request_repaint();
+                request_ui_repaint(&ctx_slot);
             }
         }
     }

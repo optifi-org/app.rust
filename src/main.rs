@@ -17,13 +17,24 @@ use ui::dashboard::OptiFiApp;
 use worker::ipc_worker::run_ipc_worker;
 
 fn main() -> eframe::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("Failed to initialize Tokio runtime");
+    eprintln!("[APP] Starting OptiFi Rust UI...");
 
     let shared_state = Arc::new(Mutex::new(DashboardState::default()));
+    let egui_ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<String>();
+
+    let worker_state = Arc::clone(&shared_state);
+    let worker_ctx_slot = Arc::clone(&egui_ctx_slot);
+    std::thread::Builder::new()
+        .name("optifi-ipc-worker".to_string())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to initialize Tokio runtime");
+            runtime.block_on(run_ipc_worker(worker_state, cmd_rx, worker_ctx_slot));
+        })
+        .expect("Failed to spawn IPC worker thread");
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -38,12 +49,10 @@ fn main() -> eframe::Result<()> {
         window_title,
         native_options,
         Box::new(move |cc| {
-            let worker_state = Arc::clone(&shared_state);
-            let ctx_clone = cc.egui_ctx.clone();
-            runtime.spawn(async move {
-                run_ipc_worker(worker_state, cmd_rx, ctx_clone).await;
-            });
-
+            eprintln!("[APP] Viewport initialized.");
+            if let Ok(mut slot) = egui_ctx_slot.lock() {
+                *slot = Some(cc.egui_ctx.clone());
+            }
             Ok(Box::new(OptiFiApp::new(cc, shared_state, cmd_tx)))
         }),
     )
