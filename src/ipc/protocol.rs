@@ -3,8 +3,9 @@
 // External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
 use crate::config::constants::{
-    IPC_PREFIX_BRIDGE_STATS, IPC_PREFIX_MSG, IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST,
-    IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY, IPC_CMD_SET_PERFORMANCE,
+    IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY, IPC_CMD_SET_PERFORMANCE, IPC_PREFIX_BRIDGE_STATS,
+    IPC_PREFIX_HW_STATUS, IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT, IPC_PREFIX_PKT_STATS,
+    IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_STATUS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,14 @@ impl DriverPreset {
         }
     }
 
+    pub fn shortcut(self) -> &'static str {
+        match self {
+            DriverPreset::Performance => "1",
+            DriverPreset::Balanced => "2",
+            DriverPreset::Battery => "3",
+        }
+    }
+
     pub fn to_ipc_command(self) -> &'static str {
         match self {
             DriverPreset::Performance => IPC_CMD_SET_PERFORMANCE,
@@ -53,10 +62,50 @@ pub struct BridgeStats {
     pub credits: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PacketStats {
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+    pub arp: u64,
+    pub icmp: u64,
+    pub tcp: u64,
+    pub udp: u64,
+    pub dns: u64,
+    pub ipv6: u64,
+    pub other: u64,
+    pub dropped: u64,
+    pub usb_connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PacketEvent {
+    pub direction: String,
+    pub proto: String,
+    pub bytes: u32,
+    pub src_port: u16,
+    pub dst_port: u16,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WifiStatus {
+    pub connected: bool,
+    pub ssid: String,
+    pub ip: String,
+    pub rssi: i32,
+    pub reason: i32,
+    pub fw_rx: u64,
+    pub fw_tx: u64,
+    pub updated_once: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpcEvent {
     Telemetry(TelemetryData),
     BridgeStats(BridgeStats),
+    PacketStats(PacketStats),
+    PacketEvent(PacketEvent),
+    HwStatus(bool),
+    WifiStatus(WifiStatus),
     WifiList(Vec<String>),
 }
 
@@ -84,24 +133,68 @@ pub fn parse_ipc_line(line: &str) -> Option<IpcEvent> {
         return None;
     }
 
-    if let Some(payload) = trimmed.strip_prefix(IPC_PREFIX_MSG) {
-        if payload.starts_with(IPC_PREFIX_BRIDGE_STATS) {
-            let parts: Vec<&str> = payload.split('|').collect();
-            if parts.len() >= 4 {
-                return Some(IpcEvent::BridgeStats(BridgeStats {
-                    tx: parts[1].parse::<u64>().unwrap_or(0),
-                    rx: parts[2].parse::<u64>().unwrap_or(0),
-                    credits: parts[3].parse::<i64>().unwrap_or(0),
-                }));
-            }
-        } else if let Some(csv) = payload.strip_prefix(IPC_PREFIX_WIFI_LIST) {
-            let ssids: Vec<String> = csv
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            return Some(IpcEvent::WifiList(ssids));
+    let payload = trimmed.strip_prefix(IPC_PREFIX_MSG)?;
+
+    if payload.starts_with(IPC_PREFIX_BRIDGE_STATS) {
+        let parts: Vec<&str> = payload.split('|').collect();
+        if parts.len() >= 4 {
+            return Some(IpcEvent::BridgeStats(BridgeStats {
+                tx: parts[1].parse::<u64>().unwrap_or(0),
+                rx: parts[2].parse::<u64>().unwrap_or(0),
+                credits: parts[3].parse::<i64>().unwrap_or(0),
+            }));
         }
+    } else if payload.starts_with(IPC_PREFIX_PKT_STATS) {
+        let parts: Vec<&str> = payload.split('|').collect();
+        if parts.len() >= 12 {
+            return Some(IpcEvent::PacketStats(PacketStats {
+                tx_bytes: parts[1].parse::<u64>().unwrap_or(0),
+                rx_bytes: parts[2].parse::<u64>().unwrap_or(0),
+                arp: parts[3].parse::<u64>().unwrap_or(0),
+                icmp: parts[4].parse::<u64>().unwrap_or(0),
+                tcp: parts[5].parse::<u64>().unwrap_or(0),
+                udp: parts[6].parse::<u64>().unwrap_or(0),
+                dns: parts[7].parse::<u64>().unwrap_or(0),
+                ipv6: parts[8].parse::<u64>().unwrap_or(0),
+                other: parts[9].parse::<u64>().unwrap_or(0),
+                dropped: parts[10].parse::<u64>().unwrap_or(0),
+                usb_connected: parts[11] == "1",
+            }));
+        }
+    } else if payload.starts_with(IPC_PREFIX_PKT_EVENT) {
+        let parts: Vec<&str> = payload.split('|').collect();
+        if parts.len() >= 6 {
+            return Some(IpcEvent::PacketEvent(PacketEvent {
+                direction: parts[1].to_string(),
+                proto: parts[2].to_string(),
+                bytes: parts[3].parse::<u32>().unwrap_or(0),
+                src_port: parts[4].parse::<u16>().unwrap_or(0),
+                dst_port: parts[5].parse::<u16>().unwrap_or(0),
+            }));
+        }
+    } else if let Some(val) = payload.strip_prefix(IPC_PREFIX_HW_STATUS) {
+        return Some(IpcEvent::HwStatus(val.trim() == "1"));
+    } else if payload.starts_with(IPC_PREFIX_WIFI_STATUS) {
+        let parts: Vec<&str> = payload.split('|').collect();
+        if parts.len() >= 8 {
+            return Some(IpcEvent::WifiStatus(WifiStatus {
+                connected: parts[1] == "1",
+                ssid: parts[2].to_string(),
+                ip: parts[3].to_string(),
+                rssi: parts[4].parse::<i32>().unwrap_or(0),
+                reason: parts[5].parse::<i32>().unwrap_or(0),
+                fw_rx: parts[6].parse::<u64>().unwrap_or(0),
+                fw_tx: parts[7].parse::<u64>().unwrap_or(0),
+                updated_once: true,
+            }));
+        }
+    } else if let Some(csv) = payload.strip_prefix(IPC_PREFIX_WIFI_LIST) {
+        let ssids: Vec<String> = csv
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        return Some(IpcEvent::WifiList(ssids));
     }
 
     None
@@ -129,12 +222,52 @@ mod tests {
             }))
         );
         assert_eq!(
+            parse_ipc_line("MSG|PKT_STATS|1000|2000|1|2|3|4|5|6|7|8|1"),
+            Some(IpcEvent::PacketStats(PacketStats {
+                tx_bytes: 1000,
+                rx_bytes: 2000,
+                arp: 1,
+                icmp: 2,
+                tcp: 3,
+                udp: 4,
+                dns: 5,
+                ipv6: 6,
+                other: 7,
+                dropped: 8,
+                usb_connected: true,
+            }))
+        );
+        assert_eq!(
+            parse_ipc_line("MSG|PKT_EVENT|TX|DNS|74|54321|53"),
+            Some(IpcEvent::PacketEvent(PacketEvent {
+                direction: "TX".to_string(),
+                proto: "DNS".to_string(),
+                bytes: 74,
+                src_port: 54321,
+                dst_port: 53,
+            }))
+        );
+        assert_eq!(
+            parse_ipc_line("MSG|WIFI_STATUS|1|MyWifi|192.168.1.50|-48|0|10|20"),
+            Some(IpcEvent::WifiStatus(WifiStatus {
+                connected: true,
+                ssid: "MyWifi".to_string(),
+                ip: "192.168.1.50".to_string(),
+                rssi: -48,
+                reason: 0,
+                fw_rx: 10,
+                fw_tx: 20,
+                updated_once: true,
+            }))
+        );
+        assert_eq!(
             parse_ipc_line("MSG|WIFI_LIST|Alpha, Beta"),
             Some(IpcEvent::WifiList(vec![
                 "Alpha".to_string(),
                 "Beta".to_string()
             ]))
         );
+        assert_eq!(parse_ipc_line("MSG|HW_STATUS|1"), Some(IpcEvent::HwStatus(true)));
         assert_eq!(parse_ipc_line("UNKNOWN"), None);
     }
 

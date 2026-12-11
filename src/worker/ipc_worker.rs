@@ -97,6 +97,8 @@ pub async fn run_ipc_worker(
                                 s.push_log("ERROR: Failed to send command".to_string());
                             }
                             ctx.request_repaint();
+                        } else if let Ok(mut s) = state.lock() {
+                            s.push_log(format!("IPC: Sent '{}'", cmd.trim()));
                         }
                     }
                     None => return,

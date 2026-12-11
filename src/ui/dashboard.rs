@@ -5,20 +5,24 @@
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Button, CursorIcon, RichText};
 
-use crate::config::constants::MAX_USB_CREDITS;
+use crate::config::constants::{IPC_CMD_SCAN_WIFI, MAX_USB_CREDITS};
 use crate::ipc::protocol::DriverPreset;
 use crate::state::dashboard_state::DashboardState;
 use crate::ui::theme::{
-    apply_cyber_theme, ACCENT_CYAN, ACCENT_EMERALD, ACCENT_RED, ACCENT_VIOLET, BG_CARD, BG_CONSOLE,
-    BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
+    apply_cyber_theme, ACCENT_AMBER, ACCENT_CYAN, ACCENT_EMERALD, ACCENT_RED, ACCENT_VIOLET,
+    BG_CARD, BG_CONSOLE, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
 };
-use crate::ui::widgets::{latency_plot, preset_card, stat_tile, status_badge, status_panel};
+use crate::ui::widgets::{
+    arc_gauge, format_bytes, format_latency, latency_plot, packet_details_panel, preset_card,
+    stat_tile, status_badge, status_panel,
+};
 
 pub struct OptiFiApp {
     state: Arc<Mutex<DashboardState>>,
     cmd_tx: mpsc::UnboundedSender<String>,
+    show_event_log: bool,
 }
 
 impl OptiFiApp {
@@ -28,47 +32,98 @@ impl OptiFiApp {
         cmd_tx: mpsc::UnboundedSender<String>,
     ) -> Self {
         apply_cyber_theme(&cc.egui_ctx);
-        Self { state, cmd_tx }
+        Self {
+            state,
+            cmd_tx,
+            show_event_log: false,
+        }
     }
 
     fn select_preset(&self, preset: DriverPreset) {
-        if self.cmd_tx.send(preset.to_ipc_command().to_string()).is_ok() {
-            if let Ok(mut s) = self.state.lock() {
-                s.current_preset = preset;
-                s.push_log(format!("PRESET: Changed to {}", preset.label()));
-            }
+        if let Ok(mut s) = self.state.lock() {
+            s.current_preset = preset;
+            s.push_log(format!("PRESET: Selected {}", preset.label()));
         }
+        let _ = self.cmd_tx.send(preset.to_ipc_command().to_string());
+    }
+
+    fn trigger_wifi_scan(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.is_scanning = true;
+            s.push_log("WIFI: Scanning nearby 2.4GHz networks...".to_string());
+        }
+        let _ = self.cmd_tx.send(IPC_CMD_SCAN_WIFI.to_string());
     }
 }
 
 impl eframe::App for OptiFiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::Num1) {
+                self.select_preset(DriverPreset::Performance);
+            } else if i.key_pressed(egui::Key::Num2) {
+                self.select_preset(DriverPreset::Balanced);
+            } else if i.key_pressed(egui::Key::Num3) {
+                self.select_preset(DriverPreset::Battery);
+            } else if i.key_pressed(egui::Key::S) {
+                self.trigger_wifi_scan();
+            } else if i.key_pressed(egui::Key::L) {
+                self.show_event_log = !self.show_event_log;
+            }
+        });
+
         let snapshot = {
             let guard = self.state.lock().expect("DashboardState mutex poisoned");
             (
                 guard.is_connected,
+                guard.connected_since,
+                guard.usb_connected,
                 guard.current_preset,
                 guard.bridge_stats,
+                guard.packet_stats,
+                guard.wifi_status.clone(),
                 guard.avg_latency_us,
                 guard.rolling_pps,
                 guard.latency_history.clone(),
-                guard.logs.front().cloned(),
+                guard.packet_events.clone(),
+                guard.wifi_list.clone(),
+                guard.is_scanning,
+                guard.logs.clone(),
                 guard.platform_info,
             )
         };
 
         let (
             is_connected,
+            connected_since,
+            usb_connected,
             current_preset,
             bridge_stats,
+            packet_stats,
+            wifi_status,
             avg_latency_us,
             rolling_pps,
             latency_history,
-            latest_log,
+            packet_events,
+            wifi_list,
+            is_scanning,
+            logs,
             platform_info,
         ) = snapshot;
 
         let has_traffic = bridge_stats.tx > 0 || bridge_stats.rx > 0;
+        let uptime_str = match connected_since {
+            Some(ts) => {
+                let secs = ts.elapsed().as_secs();
+                format!(
+                    "{:02}:{:02}:{:02}",
+                    secs / 3600,
+                    (secs % 3600) / 60,
+                    secs % 60
+                )
+            }
+            None => "00:00:00".to_string(),
+        };
 
         egui::CentralPanel::default().show(ctx, |ui| {
             // HEADER BAR
@@ -89,18 +144,19 @@ impl eframe::App for OptiFiApp {
                         .monospace()
                         .color(ACCENT_CYAN),
                 );
-                ui.add_space(16.0);
+                ui.add_space(14.0);
                 status_badge(ui, "ENGINE", is_connected);
+                status_badge(ui, "USB", is_connected && usb_connected);
                 status_badge(ui, "BRIDGE", is_connected && has_traffic);
-                status_badge(ui, "NAT", is_connected && bridge_stats.rx > 0);
+                status_badge(ui, "WIFI", is_connected && wifi_status.connected);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new(if is_connected {
-                                "ENGINE LINK ACTIVE"
+                                format!("ENGINE ACTIVE | UP {}", uptime_str)
                             } else {
-                                "SEARCHING FOR ENGINE..."
+                                "SEARCHING FOR ENGINE (/tmp/optifi.sock)...".to_string()
                             })
                             .size(10.0)
                             .strong()
@@ -113,8 +169,10 @@ impl eframe::App for OptiFiApp {
                         );
                         ui.label(
                             RichText::new(format!(
-                                "{} ({})",
-                                platform_info.adapter_name, platform_info.static_ip
+                                "{} ({}) -> {}",
+                                platform_info.adapter_name,
+                                platform_info.static_ip,
+                                platform_info.gateway_ip
                             ))
                             .size(11.0)
                             .strong()
@@ -125,14 +183,14 @@ impl eframe::App for OptiFiApp {
                 });
             });
 
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.separator();
-            ui.add_space(12.0);
+            ui.add_space(10.0);
 
             // MAIN GRID: LEFT (3/4) + SIDEBAR (1/4)
             let total_width = ui.available_width();
-            let sidebar_width = (total_width * 0.25).clamp(240.0, 320.0);
-            let main_width = (total_width - sidebar_width - 16.0).max(400.0);
+            let sidebar_width = (total_width * 0.27).clamp(260.0, 340.0);
+            let main_width = (total_width - sidebar_width - 16.0).max(460.0);
 
             ui.horizontal_top(|ui| {
                 // LEFT DASHBOARD COLUMN
@@ -140,73 +198,104 @@ impl eframe::App for OptiFiApp {
                     egui::vec2(main_width, ui.available_height()),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
+                        let (tx_val, tx_unit) = format_bytes(packet_stats.tx_bytes);
+                        let (rx_val, rx_unit) = format_bytes(packet_stats.rx_bytes);
+                        let (lat_val, lat_unit, lat_color) = format_latency(avg_latency_us);
+
                         ui.columns(4, |cols| {
                             stat_tile(
                                 &mut cols[0],
                                 "HOST TO ESP",
-                                bridge_stats.tx.to_string(),
-                                "TX",
+                                tx_val,
+                                tx_unit,
+                                &format!("{} pkts", bridge_stats.tx),
                                 ACCENT_CYAN,
                             );
                             stat_tile(
                                 &mut cols[1],
                                 "ESP TO HOST",
-                                bridge_stats.rx.to_string(),
-                                "RX",
+                                rx_val,
+                                rx_unit,
+                                &format!("{} pkts", bridge_stats.rx),
                                 ACCENT_EMERALD,
                             );
                             stat_tile(
                                 &mut cols[2],
-                                "USB CREDITS",
-                                bridge_stats.credits.to_string(),
-                                &format!("/{}", MAX_USB_CREDITS),
-                                if bridge_stats.credits > 0 {
-                                    ACCENT_EMERALD
-                                } else {
-                                    ACCENT_RED
-                                },
+                                "PACKET RATE",
+                                rolling_pps.to_string(),
+                                "PPS",
+                                &format!(
+                                    "fw rx:{} tx:{}",
+                                    wifi_status.fw_rx, wifi_status.fw_tx
+                                ),
+                                ACCENT_CYAN,
                             );
                             stat_tile(
                                 &mut cols[3],
-                                "LATENCY",
-                                avg_latency_us.to_string(),
-                                "μs",
-                                ACCENT_VIOLET,
+                                "BRIDGE LATENCY",
+                                lat_val,
+                                lat_unit,
+                                &format!("mode: {}", current_preset.label()),
+                                lat_color,
                             );
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(10.0);
+
+                        let wifi_summary = if !is_connected || !usb_connected {
+                            "WAITING FOR USB BRIDGE".to_string()
+                        } else if !wifi_status.updated_once {
+                            "WAITING FOR ESP32 STATUS".to_string()
+                        } else if wifi_status.connected {
+                            format!(
+                                "{} ({} | {} dBm)",
+                                wifi_status.ssid, wifi_status.ip, wifi_status.rssi
+                            )
+                        } else if wifi_status.reason != 0 {
+                            format!(
+                                "RETRY '{}' (ERR {})",
+                                wifi_status.ssid, wifi_status.reason
+                            )
+                        } else {
+                            format!("CONNECTING '{}'...", wifi_status.ssid)
+                        };
 
                         ui.columns(3, |cols| {
                             status_panel(
                                 &mut cols[0],
-                                "INTERNAL PATH",
-                                &format!(
-                                    "{} -> {}",
-                                    platform_info.static_ip, platform_info.gateway_ip
-                                ),
-                                is_connected,
+                                "USB HARDWARE (303A:4001)",
+                                if usb_connected {
+                                    "BRIDGE INTERFACE CLAIMED"
+                                } else {
+                                    "PLUG NATIVE USB PORT"
+                                },
+                                is_connected && usb_connected,
+                                is_connected && !usb_connected,
                             );
                             status_panel(
                                 &mut cols[1],
+                                "ESP32 WI-FI UPLINK",
+                                &wifi_summary,
+                                wifi_status.connected,
+                                is_connected && usb_connected && !wifi_status.connected,
+                            );
+                            status_panel(
+                                &mut cols[2],
                                 "NAT STATE",
                                 if bridge_stats.rx > 0 {
                                     "MASQUERADE ACTIVE"
                                 } else {
-                                    "WAITING FOR TRAFFIC"
+                                    "WAITING FOR RX REPLY"
                                 },
                                 bridge_stats.rx > 0,
-                            );
-                            status_panel(
-                                &mut cols[2],
-                                "PACKET FREQ",
-                                &format!("{} PPS", rolling_pps),
-                                rolling_pps > 0,
+                                false,
                             );
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(10.0);
                         latency_plot(ui, &latency_history);
+                        ui.add_space(10.0);
+                        packet_details_panel(ui, &packet_stats, &packet_events);
                     },
                 );
 
@@ -237,14 +326,102 @@ impl eframe::App for OptiFiApp {
                             ui.add_space(6.0);
                         }
 
+                        ui.add_space(4.0);
+                        egui::Frame::none()
+                            .fill(BG_CARD)
+                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .rounding(egui::Rounding::same(8.0))
+                            .inner_margin(egui::Margin::same(10.0))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new("USB FLOW CREDITS")
+                                            .size(10.0)
+                                            .strong()
+                                            .monospace()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    arc_gauge(ui, bridge_stats.credits, MAX_USB_CREDITS);
+                                });
+                            });
+
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new("SYSTEM STATUS")
-                                .size(10.0)
-                                .strong()
-                                .monospace()
-                                .color(TEXT_MUTED),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("WI-FI AIRSPACE")
+                                    .size(10.0)
+                                    .strong()
+                                    .monospace()
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let scan_btn = ui
+                                    .add_enabled(
+                                        !is_scanning,
+                                        Button::new(
+                                            RichText::new(if is_scanning {
+                                                "SCANNING..."
+                                            } else {
+                                                "SCAN [S]"
+                                            })
+                                            .size(9.5)
+                                            .monospace()
+                                            .color(ACCENT_CYAN),
+                                        ),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand);
+                                if scan_btn.clicked() {
+                                    self.trigger_wifi_scan();
+                                }
+                            });
+                        });
+
+                        if !wifi_list.is_empty() {
+                            egui::Frame::none()
+                                .fill(BG_CONSOLE)
+                                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                                .rounding(egui::Rounding::same(6.0))
+                                .inner_margin(egui::Margin::same(8.0))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new(wifi_list.join("  |  "))
+                                            .size(9.5)
+                                            .monospace()
+                                            .color(ACCENT_EMERALD),
+                                    );
+                                });
+                        }
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("EVENT LOG")
+                                    .size(10.0)
+                                    .strong()
+                                    .monospace()
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .button(
+                                        RichText::new(if self.show_event_log {
+                                            "HIDE [L]"
+                                        } else {
+                                            "EXPAND [L]"
+                                        })
+                                        .size(9.5)
+                                        .monospace()
+                                        .color(TEXT_MUTED),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    self.show_event_log = !self.show_event_log;
+                                }
+                            });
+                        });
                         ui.add_space(4.0);
 
                         egui::Frame::none()
@@ -254,40 +431,43 @@ impl eframe::App for OptiFiApp {
                             .inner_margin(egui::Margin::same(10.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                match latest_log {
-                                    Some(line) => {
-                                        let color = if line.contains("ERROR") {
-                                            ACCENT_RED
-                                        } else if line.contains("SYSTEM") {
-                                            ACCENT_CYAN
-                                        } else {
-                                            TEXT_PRIMARY
-                                        };
-                                        ui.label(
-                                            RichText::new(line)
-                                                .size(10.0)
-                                                .monospace()
-                                                .color(color),
-                                        );
-                                    }
-                                    None => {
-                                        ui.label(
-                                            RichText::new("Waiting for events...")
-                                                .size(10.0)
-                                                .italics()
-                                                .monospace()
-                                                .color(TEXT_MUTED),
-                                        );
-                                    }
+                                if logs.is_empty() {
+                                    ui.label(
+                                        RichText::new("Waiting for events...")
+                                            .size(10.0)
+                                            .italics()
+                                            .monospace()
+                                            .color(TEXT_MUTED),
+                                    );
+                                } else if self.show_event_log {
+                                    egui::ScrollArea::vertical()
+                                        .max_height(130.0)
+                                        .show(ui, |ui| {
+                                            for line in &logs {
+                                                ui.label(
+                                                    RichText::new(line)
+                                                        .size(9.5)
+                                                        .monospace()
+                                                        .color(log_color(line)),
+                                                );
+                                            }
+                                        });
+                                } else if let Some(line) = logs.front() {
+                                    ui.label(
+                                        RichText::new(line)
+                                            .size(10.0)
+                                            .monospace()
+                                            .color(log_color(line)),
+                                    );
                                 }
                             });
 
-                        ui.add_space(12.0);
+                        ui.add_space(8.0);
                         egui::Frame::none()
                             .fill(BG_CARD)
                             .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
                             .rounding(egui::Rounding::same(8.0))
-                            .inner_margin(egui::Margin::same(12.0))
+                            .inner_margin(egui::Margin::same(10.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.label(
@@ -295,15 +475,21 @@ impl eframe::App for OptiFiApp {
                                         .size(10.0)
                                         .strong()
                                         .monospace()
-                                        .color(ACCENT_CYAN),
+                                        .color(ACCENT_AMBER),
                                 );
-                                ui.add_space(4.0);
+                                ui.add_space(2.0);
                                 ui.label(
                                     RichText::new(format!(
-                                        "TCP/UDP/ICMP traffic flowing through {} -> USB -> ESP32 NAT -> Internet.",
-                                        platform_info.adapter_name
+                                        "{} ({}) -> USB 303A:4001 -> ESP32 NAT -> {}",
+                                        platform_info.adapter_name,
+                                        platform_info.static_ip,
+                                        if wifi_status.connected {
+                                            wifi_status.ssid.as_str()
+                                        } else {
+                                            "Wi-Fi"
+                                        }
                                     ))
-                                    .size(10.0)
+                                    .size(9.5)
                                     .monospace()
                                     .color(TEXT_MUTED),
                                 );
@@ -312,5 +498,19 @@ impl eframe::App for OptiFiApp {
                 );
             });
         });
+    }
+}
+
+fn log_color(line: &str) -> egui::Color32 {
+    if line.contains("ERROR") {
+        ACCENT_RED
+    } else if line.contains("SYSTEM") {
+        ACCENT_CYAN
+    } else if line.contains("PRESET") {
+        ACCENT_VIOLET
+    } else if line.contains("WIFI") || line.contains("USB") {
+        ACCENT_EMERALD
+    } else {
+        TEXT_PRIMARY
     }
 }

@@ -3,15 +3,19 @@
 // External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 #[cfg(not(windows))]
 use crate::config::constants::LINUX_ADAPTER_NAME;
 #[cfg(windows)]
 use crate::config::constants::WINDOWS_ADAPTER_NAME;
 use crate::config::constants::{
-    DEFAULT_GATEWAY_IP, DEFAULT_STATIC_IP, MAX_LATENCY_SAMPLES, MAX_LOG_ENTRIES, PPS_BUCKET_COUNT,
+    DEFAULT_GATEWAY_IP, DEFAULT_STATIC_IP, MAX_LATENCY_SAMPLES, MAX_LOG_ENTRIES, MAX_PACKET_EVENTS,
+    PPS_BUCKET_COUNT,
 };
-use crate::ipc::protocol::{BridgeStats, DriverPreset, IpcEvent, TelemetryData};
+use crate::ipc::protocol::{
+    BridgeStats, DriverPreset, IpcEvent, PacketEvent, PacketStats, TelemetryData, WifiStatus,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct PlatformInfo {
@@ -51,13 +55,19 @@ struct TelemetryAccumulator {
 #[derive(Debug)]
 pub struct DashboardState {
     pub is_connected: bool,
+    pub connected_since: Option<Instant>,
+    pub usb_connected: bool,
     pub current_preset: DriverPreset,
     pub bridge_stats: BridgeStats,
+    pub packet_stats: PacketStats,
+    pub wifi_status: WifiStatus,
     pub avg_latency_us: u64,
     pub rolling_pps: u64,
     pub latency_history: VecDeque<f64>,
     pub pps_buckets: VecDeque<u64>,
+    pub packet_events: VecDeque<PacketEvent>,
     pub wifi_list: Vec<String>,
+    pub is_scanning: bool,
     pub logs: VecDeque<String>,
     pub platform_info: PlatformInfo,
     accumulator: TelemetryAccumulator,
@@ -72,13 +82,19 @@ impl Default for DashboardState {
 
         Self {
             is_connected: false,
+            connected_since: None,
+            usb_connected: false,
             current_preset: DriverPreset::Balanced,
             bridge_stats: BridgeStats::default(),
+            packet_stats: PacketStats::default(),
+            wifi_status: WifiStatus::default(),
             avg_latency_us: 0,
             rolling_pps: 0,
             latency_history: VecDeque::with_capacity(MAX_LATENCY_SAMPLES),
             pps_buckets,
+            packet_events: VecDeque::with_capacity(MAX_PACKET_EVENTS),
             wifi_list: Vec::new(),
+            is_scanning: false,
             logs: VecDeque::with_capacity(MAX_LOG_ENTRIES),
             platform_info: PlatformInfo::current(),
             accumulator: TelemetryAccumulator::default(),
@@ -91,8 +107,11 @@ impl DashboardState {
         if self.is_connected != connected {
             self.is_connected = connected;
             if connected {
+                self.connected_since = Some(Instant::now());
                 self.push_log("SYSTEM: IPC Link Established".to_string());
             } else {
+                self.connected_since = None;
+                self.usb_connected = false;
                 self.push_log("SYSTEM: IPC Link Lost".to_string());
             }
         }
@@ -115,8 +134,47 @@ impl DashboardState {
             IpcEvent::BridgeStats(stats) => {
                 self.bridge_stats = stats;
             }
+            IpcEvent::PacketStats(stats) => {
+                self.usb_connected = stats.usb_connected;
+                self.packet_stats = stats;
+            }
+            IpcEvent::PacketEvent(ev) => {
+                if self.packet_events.len() >= MAX_PACKET_EVENTS {
+                    self.packet_events.pop_back();
+                }
+                self.packet_events.push_front(ev);
+            }
+            IpcEvent::HwStatus(usb_up) => {
+                if self.usb_connected != usb_up {
+                    self.usb_connected = usb_up;
+                    self.push_log(if usb_up {
+                        "USB: Bridge 303A:4001 Online".to_string()
+                    } else {
+                        "USB: Bridge Disconnected".to_string()
+                    });
+                }
+            }
+            IpcEvent::WifiStatus(status) => {
+                if self.wifi_status.connected != status.connected
+                    || self.wifi_status.ip != status.ip
+                {
+                    if status.connected {
+                        self.push_log(format!(
+                            "WIFI: Connected to '{}' ({})",
+                            status.ssid, status.ip
+                        ));
+                    } else if self.wifi_status.updated_once && status.reason != 0 {
+                        self.push_log(format!(
+                            "WIFI: Connecting '{}' (last reason {})",
+                            status.ssid, status.reason
+                        ));
+                    }
+                }
+                self.wifi_status = status;
+            }
             IpcEvent::WifiList(ssids) => {
                 let count = ssids.len();
+                self.is_scanning = false;
                 self.wifi_list = ssids;
                 self.push_log(format!("WIFI: Scan complete, found {} networks", count));
             }
@@ -190,5 +248,38 @@ mod tests {
         state.set_connected(false);
         assert_eq!(state.logs.len(), 2);
         assert_eq!(state.logs[0], "SYSTEM: IPC Link Lost");
+    }
+
+    #[test]
+    fn stores_packet_details_and_wifi_status() {
+        let mut state = DashboardState::default();
+        state.apply_ipc_event(IpcEvent::PacketStats(PacketStats {
+            tx_bytes: 2048,
+            rx_bytes: 512,
+            arp: 2,
+            icmp: 1,
+            tcp: 5,
+            udp: 3,
+            dns: 2,
+            ipv6: 0,
+            other: 0,
+            dropped: 0,
+            usb_connected: true,
+        }));
+        assert!(state.usb_connected);
+        assert_eq!(state.packet_stats.dns, 2);
+
+        state.apply_ipc_event(IpcEvent::WifiStatus(WifiStatus {
+            connected: true,
+            ssid: "TestNet".to_string(),
+            ip: "192.168.1.10".to_string(),
+            rssi: -45,
+            reason: 0,
+            fw_rx: 4,
+            fw_tx: 8,
+            updated_once: true,
+        }));
+        assert!(state.wifi_status.connected);
+        assert_eq!(state.wifi_status.ip, "192.168.1.10");
     }
 }

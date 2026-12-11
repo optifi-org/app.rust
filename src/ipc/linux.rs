@@ -35,6 +35,8 @@ impl IpcBridge for LinuxBridge {
             .map_err(|e| format!("Failed to connect to unix socket {}: {}", self.path, e))?;
 
         println!("[IPC] LinuxBridge connected to {}", self.path);
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
         self.pending_line.clear();
         self.reader = Some(BufReader::new(stream));
         Ok(())
