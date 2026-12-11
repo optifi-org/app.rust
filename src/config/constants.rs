@@ -1,0 +1,44 @@
+// Centralized constants matching core/engine (common/include/config/engine_constants.h)
+
+pub const APP_TITLE: &str = "OptiFi Core [Rust Native]";
+pub const WINDOW_WIDTH: f32 = 1280.0;
+pub const WINDOW_HEIGHT: f32 = 780.0;
+
+#[allow(dead_code)]
+pub const LINUX_IPC_SOCKET_PATH: &str = "/tmp/optifi.sock";
+#[allow(dead_code)]
+pub const WINDOWS_IPC_PIPE_PATH: &str = r"\\.\pipe\OptiFiCommandPipe";
+
+#[allow(dead_code)]
+pub const LINUX_ADAPTER_NAME: &str = "optifi0";
+#[allow(dead_code)]
+pub const WINDOWS_ADAPTER_NAME: &str = "OptiFi";
+pub const DEFAULT_STATIC_IP: &str = "10.137.137.1";
+pub const DEFAULT_GATEWAY_IP: &str = "10.137.137.2";
+
+// Outbound IPC commands (app/rust -> core/engine)
+pub const IPC_CMD_SET_PERFORMANCE: &str = "SET_PERFORMANCE";
+pub const IPC_CMD_SET_BATTERY: &str = "SET_BATTERY";
+pub const IPC_CMD_SET_BALANCED: &str = "SET_BALANCED";
+#[allow(dead_code)]
+pub const IPC_CMD_SCAN_WIFI: &str = "SCAN_WIFI";
+
+// Inbound IPC message prefixes (core/engine -> app/rust)
+pub const IPC_PREFIX_TELEMETRY: &str = "TELEMETRY|";
+pub const IPC_PREFIX_MSG: &str = "MSG|";
+pub const IPC_PREFIX_BRIDGE_STATS: &str = "BRIDGE_STATS|";
+pub const IPC_PREFIX_WIFI_LIST: &str = "WIFI_LIST|";
+
+// Aggregation & history caps
+pub const UI_BATCH_INTERVAL_MS: u64 = 50; // 20Hz aggregation cadence
+pub const MAX_LATENCY_SAMPLES: usize = 100;
+pub const PPS_BUCKET_COUNT: usize = 20; // 20 * 50ms = 1s rolling window
+pub const MAX_LOG_ENTRIES: usize = 50;
+pub const MAX_USB_CREDITS: i64 = 32;
+
+// Reconnect & mock timings
+pub const IPC_RECONNECT_DELAY_SECS: u64 = 5;
+#[allow(dead_code)]
+pub const MOCK_READ_DELAY_MS: u64 = 50;
+#[allow(dead_code)]
+pub const MOCK_DEFAULT_CREDITS: i64 = 31;
