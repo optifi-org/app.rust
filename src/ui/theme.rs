@@ -29,7 +29,7 @@ pub fn apply_cyber_theme(ctx: &egui::Context) {
     visuals.panel_fill = BG_PRIMARY;
     visuals.window_fill = BG_PRIMARY;
     visuals.widgets.noninteractive.bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
     visuals.widgets.inactive.bg_fill = BG_CARD;
     visuals.widgets.hovered.bg_fill = BG_CARD_HOVER;

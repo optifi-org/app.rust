@@ -321,7 +321,7 @@ impl OptiFiApp {
                         ui.add_space(3.0);
                         egui::Frame::none()
                             .fill(BG_CARD)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .rounding(egui::Rounding::same(8.0))
                             .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                             .show(ui, |ui| {
@@ -392,7 +392,7 @@ impl OptiFiApp {
 
                         egui::Frame::none()
                             .fill(BG_CARD)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .rounding(egui::Rounding::same(8.0))
                             .inner_margin(egui::Margin::same(8.0))
                             .show(ui, |ui| {
@@ -420,7 +420,7 @@ impl OptiFiApp {
                                                         BG_CONSOLE
                                                     })
                                                     .stroke(egui::Stroke::new(
-                                                        if active || selected { 1.0 } else { 0.5 },
+                                                        if active || selected { 1.0_f32 } else { 0.5_f32 },
                                                         if active {
                                                             ACCENT_EMERALD
                                                         } else if selected {
@@ -607,7 +607,7 @@ impl OptiFiApp {
 
                         egui::Frame::none()
                             .fill(BG_CONSOLE)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .rounding(egui::Rounding::same(8.0))
                             .inner_margin(egui::Margin::same(8.0))
                             .show(ui, |ui| {
@@ -650,7 +650,7 @@ impl OptiFiApp {
                         ui.add_space(6.0);
                         egui::Frame::none()
                             .fill(BG_CARD)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .rounding(egui::Rounding::same(8.0))
                             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                             .show(ui, |ui| {
@@ -686,7 +686,7 @@ impl OptiFiApp {
                         egui::Frame::none()
                             .fill(BG_CARD)
                             .stroke(egui::Stroke::new(
-                                1.0,
+                                1.0_f32,
                                 if self.host_status.stale_dns_detected
                                     || (self.host_status.tap_present && !is_connected)
                                 {
@@ -747,7 +747,7 @@ impl OptiFiApp {
                                         )
                                         .min_size(egui::vec2(ui.available_width(), 24.0))
                                         .fill(BG_CARD_HOVER)
-                                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                                        .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE)),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
@@ -777,7 +777,7 @@ impl OptiFiApp {
                                                     )
                                                     .min_size(egui::vec2(96.0, 22.0))
                                                     .fill(BG_CARD_HOVER)
-                                                    .stroke(egui::Stroke::new(1.0, BORDER_CYAN)),
+                                                    .stroke(egui::Stroke::new(1.0_f32, BORDER_CYAN)),
                                                 )
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
@@ -802,7 +802,7 @@ impl OptiFiApp {
                                                 )
                                                 .min_size(egui::vec2(108.0, 22.0))
                                                 .fill(BG_CONSOLE)
-                                                .stroke(egui::Stroke::new(1.0, BORDER_RED)),
+                                                .stroke(egui::Stroke::new(1.0_f32, BORDER_RED)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .clicked()

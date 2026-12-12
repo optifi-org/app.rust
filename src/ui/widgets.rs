@@ -104,7 +104,7 @@ pub fn status_badge(ui: &mut Ui, label: &str, active: bool) {
 
     Frame::none()
         .fill(bg)
-        .stroke(Stroke::new(1.0, border))
+        .stroke(Stroke::new(1.0_f32, border))
         .rounding(Rounding::same(4.0))
         .inner_margin(Margin::symmetric(9.0, 4.0))
         .show(ui, |ui| {
@@ -132,7 +132,7 @@ pub fn stat_tile(
 ) {
     Frame::none()
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
@@ -189,7 +189,7 @@ pub fn status_panel(ui: &mut Ui, label: &str, value: &str, active: bool, warn: b
 
     Frame::none()
         .fill(bg)
-        .stroke(Stroke::new(1.0, border))
+        .stroke(Stroke::new(1.0_f32, border))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
@@ -237,7 +237,7 @@ pub fn preset_card(ui: &mut Ui, preset: DriverPreset, active: bool) -> bool {
 
                 Frame::none()
                     .fill(bg)
-                    .stroke(Stroke::new(if active { 1.5 } else { 1.0 }, border))
+                    .stroke(Stroke::new(if active { 1.5_f32 } else { 1.0_f32 }, border))
                     .rounding(Rounding::same(8.0))
                     .inner_margin(Margin::symmetric(12.0, 9.0))
                     .show(ui, |ui| {
@@ -347,7 +347,7 @@ fn resource_bar_card(
 ) {
     Frame::none()
         .fill(BG_CONSOLE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(6.0))
         .inner_margin(Margin::symmetric(9.0, 7.0))
         .show(ui, |ui| {
@@ -410,7 +410,7 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats, show_details: bool
     let mut toggled = false;
     Frame::none()
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(12.0, 9.0))
         .show(ui, |ui| {
@@ -640,7 +640,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
 
     Frame::none()
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
@@ -703,7 +703,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
                 .include_y(0.0)
                 .height(plot_height.max(130.0))
                 .show(ui, |plot_ui| {
-                    plot_ui.line(Line::new(points).color(ACCENT_CYAN).width(2.5));
+                    plot_ui.line(Line::new(points).color(ACCENT_CYAN).width(2.5_f32));
                 });
         });
 }
@@ -711,7 +711,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
 fn proto_pill_text(ui: &mut Ui, name: &str, value: &str, color: Color32) {
     Frame::none()
         .fill(Color32::from_rgb(20, 24, 34))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(44, 50, 68)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(44, 50, 68)))
         .rounding(Rounding::same(5.0))
         .inner_margin(Margin::symmetric(7.0, 3.0))
         .show(ui, |ui| {
@@ -743,7 +743,7 @@ pub fn packet_details_panel(
 
     Frame::none()
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
@@ -801,7 +801,7 @@ pub fn packet_details_panel(
                 ui.add_space(6.0);
                 Frame::none()
                     .fill(BG_CONSOLE)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .rounding(Rounding::same(6.0))
                     .inner_margin(Margin::same(8.0))
                     .show(ui, |ui| {
