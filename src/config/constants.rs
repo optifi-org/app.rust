@@ -5,6 +5,7 @@
 // Centralized constants matching core/engine (common/include/config/engine_constants.h)
 
 pub const APP_TITLE: &str = "OptiFi Core [Rust Native]";
+pub const APP_ID: &str = "optifi-velocity";
 pub const WINDOW_WIDTH: f32 = 1320.0;
 pub const WINDOW_HEIGHT: f32 = 840.0;
 

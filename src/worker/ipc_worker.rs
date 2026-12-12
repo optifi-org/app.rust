@@ -2,6 +2,7 @@
 // Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
 // External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio::time::{interval, sleep, Duration, MissedTickBehavior};
@@ -11,7 +12,14 @@ use crate::ipc::create_platform_bridge;
 use crate::ipc::protocol::parse_ipc_line;
 use crate::state::dashboard_state::DashboardState;
 
-fn request_ui_repaint(ctx_slot: &Arc<Mutex<Option<egui::Context>>>) {
+pub(crate) fn should_request_repaint(ui_active: &AtomicBool) -> bool {
+    ui_active.load(Ordering::Relaxed)
+}
+
+fn request_ui_repaint(ctx_slot: &Arc<Mutex<Option<egui::Context>>>, ui_active: &AtomicBool) {
+    if !should_request_repaint(ui_active) {
+        return;
+    }
     if let Ok(guard) = ctx_slot.lock() {
         if let Some(ctx) = guard.as_ref() {
             ctx.request_repaint();
@@ -23,6 +31,7 @@ pub async fn run_ipc_worker(
     state: Arc<Mutex<DashboardState>>,
     mut cmd_rx: mpsc::UnboundedReceiver<String>,
     ctx_slot: Arc<Mutex<Option<egui::Context>>>,
+    ui_active: Arc<AtomicBool>,
 ) {
     eprintln!("[IPC] Worker loop started.");
     let mut bridge = create_platform_bridge();
@@ -37,7 +46,7 @@ pub async fn run_ipc_worker(
                     if let Ok(mut s) = state.lock() {
                         s.set_connected(true);
                     }
-                    request_ui_repaint(&ctx_slot);
+                    request_ui_repaint(&ctx_slot, &ui_active);
                 }
                 Err(err) => {
                     eprintln!(
@@ -47,7 +56,7 @@ pub async fn run_ipc_worker(
                     if let Ok(mut s) = state.lock() {
                         s.set_connected(false);
                     }
-                    request_ui_repaint(&ctx_slot);
+                    request_ui_repaint(&ctx_slot, &ui_active);
 
                     let reconnect_sleep = sleep(Duration::from_secs(IPC_RECONNECT_DELAY_SECS));
                     tokio::pin!(reconnect_sleep);
@@ -58,7 +67,7 @@ pub async fn run_ipc_worker(
                                 if let Ok(mut s) = state.lock() {
                                     s.flush_20hz_batch();
                                 }
-                                request_ui_repaint(&ctx_slot);
+                                request_ui_repaint(&ctx_slot, &ui_active);
                             }
                             maybe_cmd = cmd_rx.recv() => {
                                 if maybe_cmd.is_none() {
@@ -67,7 +76,7 @@ pub async fn run_ipc_worker(
                                 if let Ok(mut s) = state.lock() {
                                     s.push_log("ERROR: Engine offline; command dropped".to_string());
                                 }
-                                request_ui_repaint(&ctx_slot);
+                                request_ui_repaint(&ctx_slot, &ui_active);
                             }
                         }
                     }
@@ -92,7 +101,7 @@ pub async fn run_ipc_worker(
                         if let Ok(mut s) = state.lock() {
                             s.set_connected(false);
                         }
-                        request_ui_repaint(&ctx_slot);
+                        request_ui_repaint(&ctx_slot, &ui_active);
                     }
                 }
             }
@@ -105,7 +114,7 @@ pub async fn run_ipc_worker(
                                 s.set_connected(false);
                                 s.push_log("ERROR: Failed to send command".to_string());
                             }
-                            request_ui_repaint(&ctx_slot);
+                            request_ui_repaint(&ctx_slot, &ui_active);
                         } else if let Ok(mut s) = state.lock() {
                             s.push_log(format!("IPC: Sent '{}'", cmd.trim()));
                         }
@@ -117,8 +126,22 @@ pub async fn run_ipc_worker(
                 if let Ok(mut s) = state.lock() {
                     s.flush_20hz_batch();
                 }
-                request_ui_repaint(&ctx_slot);
+                request_ui_repaint(&ctx_slot, &ui_active);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suppresses_background_repaint_when_inactive() {
+        let active = AtomicBool::new(true);
+        assert!(should_request_repaint(&active));
+
+        active.store(false, Ordering::Relaxed);
+        assert!(!should_request_repaint(&active));
     }
 }

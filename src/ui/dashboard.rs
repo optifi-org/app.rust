@@ -2,6 +2,7 @@
 // Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
 // External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
@@ -22,6 +23,8 @@ use crate::ui::widgets::{
 pub struct OptiFiApp {
     state: Arc<Mutex<DashboardState>>,
     cmd_tx: mpsc::UnboundedSender<String>,
+    ui_active: Arc<AtomicBool>,
+    pause_when_unfocused: bool,
     show_event_log: bool,
     show_packet_trace: bool,
 }
@@ -31,11 +34,15 @@ impl OptiFiApp {
         cc: &eframe::CreationContext<'_>,
         state: Arc<Mutex<DashboardState>>,
         cmd_tx: mpsc::UnboundedSender<String>,
+        ui_active: Arc<AtomicBool>,
+        pause_when_unfocused: bool,
     ) -> Self {
         apply_cyber_theme(&cc.egui_ctx);
         Self {
             state,
             cmd_tx,
+            ui_active,
+            pause_when_unfocused,
             show_event_log: false,
             show_packet_trace: false,
         }
@@ -60,6 +67,14 @@ impl OptiFiApp {
 
 impl eframe::App for OptiFiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let (focused, minimized) = ctx.input(|i| {
+            (i.focused, i.viewport().minimized.unwrap_or(false))
+        });
+        self.ui_active.store(
+            should_keep_ui_active(focused, minimized, self.pause_when_unfocused),
+            Ordering::Relaxed,
+        );
+
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Num1) {
                 self.select_preset(DriverPreset::Performance);
@@ -524,6 +539,10 @@ impl eframe::App for OptiFiApp {
     }
 }
 
+fn should_keep_ui_active(focused: bool, minimized: bool, pause_when_unfocused: bool) -> bool {
+    !minimized && (!pause_when_unfocused || focused)
+}
+
 fn log_color(line: &str) -> egui::Color32 {
     if line.contains("ERROR") {
         ACCENT_RED
@@ -535,5 +554,20 @@ fn log_color(line: &str) -> egui::Color32 {
         ACCENT_EMERALD
     } else {
         TEXT_PRIMARY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_keep_ui_active;
+
+    #[test]
+    fn pauses_repaints_when_unfocused_on_wayland_or_minimized() {
+        assert!(should_keep_ui_active(true, false, true));
+        assert!(!should_keep_ui_active(false, false, true));
+        assert!(!should_keep_ui_active(true, true, true));
+
+        assert!(should_keep_ui_active(false, false, false));
+        assert!(!should_keep_ui_active(true, true, false));
     }
 }
