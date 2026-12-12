@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HyprClient {
     pid: u32,
@@ -74,6 +75,7 @@ pub async fn query_hyprland_window_visible(_sock: &Path, _target_pid: u32) -> Op
     None
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn split_json_objects(array_json: &str) -> Vec<&str> {
     let bytes = array_json.as_bytes();
     let mut out = Vec::new();
@@ -118,6 +120,7 @@ fn split_json_objects(array_json: &str) -> Vec<&str> {
     out
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn find_json_field<'a>(obj: &'a str, target_key: &str) -> Option<&'a str> {
     let bytes = obj.as_bytes();
     let mut i = 0usize;
@@ -186,6 +189,7 @@ fn find_json_field<'a>(obj: &'a str, target_key: &str) -> Option<&'a str> {
     None
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn extract_json_value_slice(s: &str) -> &str {
     let bytes = s.as_bytes();
     if bytes.is_empty() {
@@ -227,10 +231,12 @@ fn extract_json_value_slice(s: &str) -> &str {
     s[..end].trim()
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn json_i64(obj: &str, key: &str) -> Option<i64> {
     find_json_field(obj, key)?.parse::<i64>().ok()
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn json_bool(obj: &str, key: &str) -> Option<bool> {
     match find_json_field(obj, key)? {
         "true" => Some(true),
@@ -239,6 +245,7 @@ fn json_bool(obj: &str, key: &str) -> Option<bool> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn is_window_visible_on_hyprland(
     monitors_json: &str,
     clients_json: &str,

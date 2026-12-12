@@ -14,11 +14,12 @@ pub struct HostBridgeStatus {
     pub tap_present: bool,
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn resolv_contains_optifi_dns(content: &str) -> bool {
     content.contains("# OptiFi daily-driver DNS")
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "linux", test))]
 pub fn build_linux_cleanup_script() -> &'static str {
     "ip route del 8.8.8.8/32 dev optifi0 2>/dev/null || true; \
      ip route del default dev optifi0 2>/dev/null || true; \
@@ -39,7 +40,7 @@ pub fn build_linux_cleanup_script() -> &'static str {
      systemctl try-reload-or-restart systemd-resolved >/dev/null 2>&1 || true"
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "linux", test))]
 pub fn build_linux_uninstall_script() -> String {
     format!(
         "systemctl stop optifi-engine.service 2>/dev/null || true; \
@@ -55,7 +56,7 @@ pub fn build_linux_uninstall_script() -> String {
     )
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "windows", test))]
 pub fn build_windows_cleanup_script() -> &'static str {
     "Get-NetRoute -DestinationPrefix '8.8.8.8/32' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; \
      $a=Get-NetAdapter | Where-Object { $_.InterfaceDescription -like 'OptiFi Tunnel*' -or $_.Name -like 'OptiFi*' } -ErrorAction SilentlyContinue; \
@@ -112,7 +113,7 @@ pub fn probe_host_bridge_status() -> HostBridgeStatus {
         };
     }
 
-    #[allow(unreachable_code)]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     HostBridgeStatus::default()
 }
 
