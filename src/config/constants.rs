@@ -26,6 +26,8 @@ pub const IPC_CMD_SET_PERFORMANCE: &str = "SET_PERFORMANCE";
 pub const IPC_CMD_SET_BATTERY: &str = "SET_BATTERY";
 pub const IPC_CMD_SET_BALANCED: &str = "SET_BALANCED";
 pub const IPC_CMD_SCAN_WIFI: &str = "SCAN_WIFI";
+pub const IPC_CMD_CONNECT_WIFI: &str = "CONNECT_WIFI";
+pub const IPC_CMD_FORGET_WIFI: &str = "FORGET_WIFI";
 
 // Inbound IPC message prefixes (core/engine -> app/rust)
 pub const IPC_PREFIX_TELEMETRY: &str = "TELEMETRY|";
@@ -36,6 +38,7 @@ pub const IPC_PREFIX_PKT_EVENT: &str = "PKT_EVENT|";
 pub const IPC_PREFIX_HW_STATUS: &str = "HW_STATUS|";
 pub const IPC_PREFIX_WIFI_STATUS: &str = "WIFI_STATUS|";
 pub const IPC_PREFIX_WIFI_LIST: &str = "WIFI_LIST|";
+pub const IPC_PREFIX_WIFI_SCAN: &str = "WIFI_SCAN|";
 pub const IPC_PREFIX_ESP_SYS: &str = "ESP_SYS|";
 
 // Aggregation & history caps

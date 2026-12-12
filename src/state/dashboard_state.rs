@@ -15,7 +15,7 @@ use crate::config::constants::{
 };
 use crate::ipc::protocol::{
     BridgeStats, DriverPreset, EspSystemStats, IpcEvent, PacketEvent, PacketStats, TelemetryData,
-    WifiStatus,
+    WifiNetworkEntry, WifiStatus,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +69,7 @@ pub struct DashboardState {
     pub pps_buckets: VecDeque<u64>,
     pub packet_events: VecDeque<PacketEvent>,
     pub wifi_list: Vec<String>,
+    pub wifi_networks: Vec<WifiNetworkEntry>,
     pub is_scanning: bool,
     pub logs: VecDeque<String>,
     pub platform_info: PlatformInfo,
@@ -97,6 +98,7 @@ impl Default for DashboardState {
             pps_buckets,
             packet_events: VecDeque::with_capacity(MAX_PACKET_EVENTS),
             wifi_list: Vec::new(),
+            wifi_networks: Vec::new(),
             is_scanning: false,
             logs: VecDeque::with_capacity(MAX_LOG_ENTRIES),
             platform_info: PlatformInfo::current(),
@@ -179,6 +181,13 @@ impl DashboardState {
                 let count = ssids.len();
                 self.is_scanning = false;
                 self.wifi_list = ssids;
+                self.push_log(format!("WIFI: Scan complete, found {} networks", count));
+            }
+            IpcEvent::WifiScan(nets) => {
+                let count = nets.len();
+                self.is_scanning = false;
+                self.wifi_list = nets.iter().map(|n| n.ssid.clone()).collect();
+                self.wifi_networks = nets;
                 self.push_log(format!("WIFI: Scan complete, found {} networks", count));
             }
             IpcEvent::EspSys(sys) => {

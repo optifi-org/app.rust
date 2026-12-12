@@ -9,11 +9,13 @@ use tokio::sync::mpsc;
 use eframe::egui::{self, Button, CursorIcon, RichText};
 
 use crate::config::constants::{IPC_CMD_SCAN_WIFI, MAX_USB_CREDITS};
-use crate::ipc::protocol::DriverPreset;
+use crate::ipc::protocol::{
+    format_connect_wifi_command, format_forget_wifi_command, DriverPreset,
+};
 use crate::state::dashboard_state::DashboardState;
 use crate::ui::theme::{
     apply_cyber_theme, ACCENT_AMBER, ACCENT_CYAN, ACCENT_EMERALD, ACCENT_RED, ACCENT_VIOLET,
-    BG_CARD, BG_CONSOLE, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
+    BG_CARD, BG_CARD_HOVER, BG_CONSOLE, BORDER_CYAN, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
 };
 use crate::ui::widgets::{
     arc_gauge, esp_resources_panel, format_bytes, format_latency, latency_plot,
@@ -27,6 +29,10 @@ pub struct OptiFiApp {
     window_minimized: Arc<AtomicBool>,
     show_event_log: bool,
     show_packet_trace: bool,
+    wifi_ssid_input: String,
+    wifi_pass_input: String,
+    wifi_selected_open: bool,
+    show_wifi_pass: bool,
 }
 
 impl OptiFiApp {
@@ -45,6 +51,10 @@ impl OptiFiApp {
             window_minimized,
             show_event_log: false,
             show_packet_trace: false,
+            wifi_ssid_input: String::new(),
+            wifi_pass_input: String::new(),
+            wifi_selected_open: false,
+            show_wifi_pass: false,
         }
     }
 
@@ -63,6 +73,33 @@ impl OptiFiApp {
         }
         let _ = self.cmd_tx.send(IPC_CMD_SCAN_WIFI.to_string());
     }
+
+    fn connect_wifi(&mut self) {
+        let ssid = self.wifi_ssid_input.trim().to_string();
+        if ssid.is_empty() {
+            if let Ok(mut s) = self.state.lock() {
+                s.push_log("WIFI ERROR: Enter or select a network SSID first".to_string());
+            }
+            return;
+        }
+        let pass = if self.wifi_selected_open && self.wifi_pass_input.is_empty() {
+            String::new()
+        } else {
+            self.wifi_pass_input.clone()
+        };
+        if let Ok(mut s) = self.state.lock() {
+            s.push_log(format!("WIFI: Saving to NVS & connecting '{}'...", ssid));
+        }
+        let _ = self.cmd_tx.send(format_connect_wifi_command(&ssid, &pass));
+        self.wifi_pass_input.clear();
+    }
+
+    fn forget_wifi(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.push_log("WIFI: Clearing saved NVS credentials...".to_string());
+        }
+        let _ = self.cmd_tx.send(format_forget_wifi_command().to_string());
+    }
 }
 
 impl eframe::App for OptiFiApp {
@@ -73,21 +110,23 @@ impl eframe::App for OptiFiApp {
         self.window_focused.store(focused, Ordering::Relaxed);
         self.window_minimized.store(minimized, Ordering::Relaxed);
 
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::Num1) {
-                self.select_preset(DriverPreset::Performance);
-            } else if i.key_pressed(egui::Key::Num2) {
-                self.select_preset(DriverPreset::Balanced);
-            } else if i.key_pressed(egui::Key::Num3) {
-                self.select_preset(DriverPreset::Battery);
-            } else if i.key_pressed(egui::Key::S) {
-                self.trigger_wifi_scan();
-            } else if i.key_pressed(egui::Key::L) {
-                self.show_event_log = !self.show_event_log;
-            } else if i.key_pressed(egui::Key::P) {
-                self.show_packet_trace = !self.show_packet_trace;
-            }
-        });
+        if !ctx.wants_keyboard_input() {
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::Num1) {
+                    self.select_preset(DriverPreset::Performance);
+                } else if i.key_pressed(egui::Key::Num2) {
+                    self.select_preset(DriverPreset::Balanced);
+                } else if i.key_pressed(egui::Key::Num3) {
+                    self.select_preset(DriverPreset::Battery);
+                } else if i.key_pressed(egui::Key::S) {
+                    self.trigger_wifi_scan();
+                } else if i.key_pressed(egui::Key::L) {
+                    self.show_event_log = !self.show_event_log;
+                } else if i.key_pressed(egui::Key::P) {
+                    self.show_packet_trace = !self.show_packet_trace;
+                }
+            });
+        }
 
         let snapshot = {
             let guard = self.state.lock().expect("DashboardState mutex poisoned");
@@ -105,6 +144,7 @@ impl eframe::App for OptiFiApp {
                 guard.latency_history.clone(),
                 guard.packet_events.clone(),
                 guard.wifi_list.clone(),
+                guard.wifi_networks.clone(),
                 guard.is_scanning,
                 guard.logs.clone(),
                 guard.platform_info,
@@ -125,6 +165,7 @@ impl eframe::App for OptiFiApp {
             latency_history,
             packet_events,
             wifi_list,
+            wifi_networks,
             is_scanning,
             logs,
             platform_info,
@@ -270,6 +311,8 @@ impl eframe::App for OptiFiApp {
                                 "{} | {} | {} dBm",
                                 wifi_status.ssid, wifi_status.ip, wifi_status.rssi
                             )
+                        } else if wifi_status.ssid.is_empty() {
+                            "NO WI-FI CONFIGURED — SCAN & CONNECT ->".to_string()
                         } else if wifi_status.reason != 0 {
                             format!(
                                 "RETRY '{}' (ERR {})",
@@ -312,8 +355,9 @@ impl eframe::App for OptiFiApp {
                         });
 
                         ui.add_space(8.0);
-                        let bottom_reserved = if self.show_packet_trace { 182.0 } else { 52.0 };
-                        let plot_height = (ui.available_height() - bottom_reserved - 42.0).max(180.0);
+                        let esp_panel_reserved = if esp_sys.updated_once { 132.0 } else { 58.0 };
+                        let bottom_reserved = (if self.show_packet_trace { 172.0 } else { 44.0 }) + esp_panel_reserved;
+                        let plot_height = (ui.available_height() - bottom_reserved - 38.0).max(130.0);
                         latency_plot(ui, &latency_history, plot_height);
 
                         ui.add_space(8.0);
@@ -325,211 +369,395 @@ impl eframe::App for OptiFiApp {
                         ) {
                             self.show_packet_trace = !self.show_packet_trace;
                         }
+
+                        ui.add_space(8.0);
+                        esp_resources_panel(ui, &esp_sys);
                     },
                 );
 
                 ui.add_space(14.0);
 
-                // RIGHT SIDEBAR COLUMN
+                // RIGHT SIDEBAR COLUMN (scrollable so Wi-Fi controls + logs stay accessible at any window size)
                 ui.allocate_ui_with_layout(
                     egui::vec2(sidebar_width, ui.available_height()),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.label(
-                            RichText::new("DRIVER PRESETS")
-                                .size(10.0)
-                                .strong()
-                                .monospace()
-                                .color(TEXT_MUTED),
-                        );
-                        ui.add_space(5.0);
-
-                        for preset in [
-                            DriverPreset::Performance,
-                            DriverPreset::Balanced,
-                            DriverPreset::Battery,
-                        ] {
-                            if preset_card(ui, preset, current_preset == preset) {
-                                self.select_preset(preset);
-                            }
-                            ui.add_space(5.0);
-                        }
-
-                        ui.add_space(3.0);
-                        egui::Frame::none()
-                            .fill(BG_CARD)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                            .rounding(egui::Rounding::same(8.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                        egui::ScrollArea::vertical()
+                            .id_salt("sidebar_scroll")
+                            .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("DRIVER PRESETS")
+                                        .size(10.0)
+                                        .strong()
+                                        .monospace()
+                                        .color(TEXT_MUTED),
+                                );
+                                ui.add_space(5.0);
+
+                                for preset in [
+                                    DriverPreset::Performance,
+                                    DriverPreset::Balanced,
+                                    DriverPreset::Battery,
+                                ] {
+                                    if preset_card(ui, preset, current_preset == preset) {
+                                        self.select_preset(preset);
+                                    }
+                                    ui.add_space(5.0);
+                                }
+
+                                ui.add_space(3.0);
+                                egui::Frame::none()
+                                    .fill(BG_CARD)
+                                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                                    .rounding(egui::Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                RichText::new("USB FLOW CREDITS")
+                                                    .size(9.5)
+                                                    .strong()
+                                                    .monospace()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                            arc_gauge(ui, bridge_stats.credits, MAX_USB_CREDITS);
+                                        });
+                                    });
+
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("USB FLOW CREDITS")
-                                            .size(9.5)
+                                        RichText::new("DYNAMIC WI-FI")
+                                            .size(10.0)
                                             .strong()
                                             .monospace()
                                             .color(TEXT_MUTED),
                                     );
-                                    arc_gauge(ui, bridge_stats.credits, MAX_USB_CREDITS);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let scan_btn = ui
+                                            .add_enabled(
+                                                !is_scanning && is_connected && usb_connected,
+                                                Button::new(
+                                                    RichText::new(if is_scanning {
+                                                        "SCANNING..."
+                                                    } else {
+                                                        "SCAN [S]"
+                                                    })
+                                                    .size(9.5)
+                                                    .monospace()
+                                                    .color(ACCENT_CYAN),
+                                                ),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand);
+                                        if scan_btn.clicked() {
+                                            self.trigger_wifi_scan();
+                                        }
+                                        if esp_sys.cred_source == 2 {
+                                            let forget_btn = ui
+                                                .add_enabled(
+                                                    is_connected && usb_connected,
+                                                    Button::new(
+                                                        RichText::new("FORGET")
+                                                            .size(9.0)
+                                                            .monospace()
+                                                            .color(ACCENT_AMBER),
+                                                    ),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand);
+                                            if forget_btn.clicked() {
+                                                self.forget_wifi();
+                                            }
+                                        }
+                                    });
                                 });
-                            });
+                                ui.add_space(4.0);
 
-                        ui.add_space(6.0);
-                        esp_resources_panel(ui, &esp_sys);
-
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("WI-FI AIRSPACE")
-                                    .size(10.0)
-                                    .strong()
-                                    .monospace()
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let scan_btn = ui
-                                    .add_enabled(
-                                        !is_scanning,
-                                        Button::new(
-                                            RichText::new(if is_scanning {
-                                                "SCANNING..."
-                                            } else {
-                                                "SCAN [S]"
-                                            })
-                                            .size(9.5)
-                                            .monospace()
-                                            .color(ACCENT_CYAN),
-                                        ),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand);
-                                if scan_btn.clicked() {
-                                    self.trigger_wifi_scan();
-                                }
-                            });
-                        });
-
-                        if !wifi_list.is_empty() {
-                            egui::Frame::none()
-                                .fill(BG_CONSOLE)
-                                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                                .rounding(egui::Rounding::same(6.0))
-                                .inner_margin(egui::Margin::same(6.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new(wifi_list.join("  |  "))
-                                            .size(9.5)
-                                            .monospace()
-                                            .color(ACCENT_EMERALD),
-                                    );
-                                });
-                        }
-
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("EVENT LOG")
-                                    .size(10.0)
-                                    .strong()
-                                    .monospace()
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .button(
-                                        RichText::new(if self.show_event_log {
-                                            "HIDE [L]"
+                                egui::Frame::none()
+                                    .fill(BG_CARD)
+                                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                                    .rounding(egui::Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::same(8.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        if !wifi_networks.is_empty() {
+                                            egui::ScrollArea::vertical()
+                                                .id_salt("wifi_scan_list")
+                                                .max_height(124.0)
+                                                .auto_shrink([false, true])
+                                                .show(ui, |ui| {
+                                                    for net in &wifi_networks {
+                                                        let selected = self.wifi_ssid_input == net.ssid;
+                                                        let active = wifi_status.connected && wifi_status.ssid == net.ssid;
+                                                        let sig_color = if net.rssi >= -62 {
+                                                            ACCENT_EMERALD
+                                                        } else if net.rssi >= -76 {
+                                                            ACCENT_AMBER
+                                                        } else {
+                                                            ACCENT_RED
+                                                        };
+                                                        let row = egui::Frame::none()
+                                                            .fill(if selected {
+                                                                BG_CARD_HOVER
+                                                            } else {
+                                                                BG_CONSOLE
+                                                            })
+                                                            .stroke(egui::Stroke::new(
+                                                                if active || selected { 1.0 } else { 0.5 },
+                                                                if active {
+                                                                    ACCENT_EMERALD
+                                                                } else if selected {
+                                                                    BORDER_CYAN
+                                                                } else {
+                                                                    BORDER_SUBTLE
+                                                                },
+                                                            ))
+                                                            .rounding(egui::Rounding::same(5.0))
+                                                            .inner_margin(egui::Margin::symmetric(7.0, 4.0))
+                                                            .show(ui, |ui| {
+                                                                ui.set_min_width(ui.available_width());
+                                                                ui.horizontal(|ui| {
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(if active {
+                                                                                format!("* {}", net.ssid)
+                                                                            } else {
+                                                                                net.ssid.clone()
+                                                                            })
+                                                                            .size(9.5)
+                                                                            .strong()
+                                                                            .monospace()
+                                                                            .color(if active {
+                                                                                ACCENT_EMERALD
+                                                                            } else {
+                                                                                TEXT_PRIMARY
+                                                                            }),
+                                                                        )
+                                                                        .truncate(),
+                                                                    );
+                                                                    ui.with_layout(
+                                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                                        |ui| {
+                                                                            ui.label(
+                                                                                RichText::new(format!("{}dBm", net.rssi))
+                                                                                    .size(8.8)
+                                                                                    .monospace()
+                                                                                    .color(sig_color),
+                                                                            );
+                                                                            ui.label(
+                                                                                RichText::new(format!(
+                                                                                    "{} c{}",
+                                                                                    net.auth_label(),
+                                                                                    net.channel
+                                                                                ))
+                                                                                .size(8.5)
+                                                                                .monospace()
+                                                                                .color(TEXT_MUTED),
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                });
+                                                            });
+                                                        if row
+                                                            .response
+                                                            .interact(egui::Sense::click())
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .clicked()
+                                                        {
+                                                            if self.wifi_ssid_input != net.ssid {
+                                                                self.wifi_pass_input.clear();
+                                                            }
+                                                            self.wifi_ssid_input = net.ssid.clone();
+                                                            self.wifi_selected_open = net.is_open();
+                                                        }
+                                                        ui.add_space(3.0);
+                                                    }
+                                                });
+                                            ui.add_space(4.0);
+                                        } else if !wifi_list.is_empty() {
+                                            ui.horizontal_wrapped(|ui| {
+                                                for ssid in &wifi_list {
+                                                    if ui.small_button(ssid).clicked() {
+                                                        self.wifi_ssid_input = ssid.clone();
+                                                        self.wifi_selected_open = false;
+                                                    }
+                                                }
+                                            });
+                                            ui.add_space(4.0);
                                         } else {
-                                            "EXPAND [L]"
-                                        })
-                                        .size(9.5)
-                                        .monospace()
-                                        .color(TEXT_MUTED),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    self.show_event_log = !self.show_event_log;
-                                }
-                            });
-                        });
-                        ui.add_space(3.0);
+                                            ui.label(
+                                                RichText::new("Click SCAN [S] to list nearby 2.4GHz Wi-Fi APs or enter SSID below.")
+                                                    .size(9.0)
+                                                    .monospace()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                            ui.add_space(4.0);
+                                        }
 
-                        egui::Frame::none()
-                            .fill(BG_CONSOLE)
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                            .rounding(egui::Rounding::same(8.0))
-                            .inner_margin(egui::Margin::same(8.0))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                if logs.is_empty() {
+                                        let mut submit_connect = false;
+                                        let ssid_resp = ui.add(
+                                            egui::TextEdit::singleline(&mut self.wifi_ssid_input)
+                                                .hint_text("Wi-Fi SSID")
+                                                .desired_width(f32::INFINITY)
+                                                .font(egui::TextStyle::Monospace),
+                                        );
+                                        if ssid_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                            submit_connect = true;
+                                        }
+                                        ui.add_space(3.0);
+                                        ui.horizontal(|ui| {
+                                            let pass_w = (ui.available_width() - 48.0).max(80.0);
+                                            let pass_resp = ui.add_sized(
+                                                [pass_w, 22.0],
+                                                egui::TextEdit::singleline(&mut self.wifi_pass_input)
+                                                    .hint_text(if self.wifi_selected_open {
+                                                        "Open network (optional)"
+                                                    } else {
+                                                        "Passphrase"
+                                                    })
+                                                    .password(!self.show_wifi_pass)
+                                                    .font(egui::TextStyle::Monospace),
+                                            );
+                                            if pass_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                                submit_connect = true;
+                                            }
+                                            if ui
+                                                .small_button(if self.show_wifi_pass { "HIDE" } else { "SHOW" })
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                self.show_wifi_pass = !self.show_wifi_pass;
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                        let can_connect = is_connected
+                                            && usb_connected
+                                            && !self.wifi_ssid_input.trim().is_empty();
+                                        if ui
+                                            .add_enabled(
+                                                can_connect,
+                                                Button::new(
+                                                    RichText::new("CONNECT & SAVE (NVS)")
+                                                        .size(9.5)
+                                                        .strong()
+                                                        .monospace()
+                                                        .color(ACCENT_EMERALD),
+                                                )
+                                                .min_size(egui::vec2(ui.available_width(), 24.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked()
+                                            || (submit_connect && can_connect)
+                                        {
+                                            self.connect_wifi();
+                                        }
+                                    });
+
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("Waiting for events...")
-                                            .size(9.5)
-                                            .italics()
+                                        RichText::new("EVENT LOG")
+                                            .size(10.0)
+                                            .strong()
                                             .monospace()
                                             .color(TEXT_MUTED),
                                     );
-                                } else if self.show_event_log {
-                                    let log_h = (ui.available_height() - 78.0).clamp(70.0, 160.0);
-                                    egui::ScrollArea::vertical()
-                                        .max_height(log_h)
-                                        .show(ui, |ui| {
-                                            for line in &logs {
-                                                ui.label(
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui
+                                            .button(
+                                                RichText::new(if self.show_event_log {
+                                                    "HIDE [L]"
+                                                } else {
+                                                    "EXPAND [L]"
+                                                })
+                                                .size(9.5)
+                                                .monospace()
+                                                .color(TEXT_MUTED),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            self.show_event_log = !self.show_event_log;
+                                        }
+                                    });
+                                });
+                                ui.add_space(3.0);
+
+                                egui::Frame::none()
+                                    .fill(BG_CONSOLE)
+                                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                                    .rounding(egui::Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::same(8.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        if logs.is_empty() {
+                                            ui.label(
+                                                RichText::new("Waiting for events...")
+                                                    .size(9.5)
+                                                    .italics()
+                                                    .monospace()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                        } else if self.show_event_log {
+                                            egui::ScrollArea::vertical()
+                                                .id_salt("event_log_scroll")
+                                                .max_height(130.0)
+                                                .show(ui, |ui| {
+                                                    for line in &logs {
+                                                        ui.label(
+                                                            RichText::new(line)
+                                                                .size(9.5)
+                                                                .monospace()
+                                                                .color(log_color(line)),
+                                                        );
+                                                    }
+                                                });
+                                        } else if let Some(line) = logs.front() {
+                                            ui.add(
+                                                egui::Label::new(
                                                     RichText::new(line)
                                                         .size(9.5)
                                                         .monospace()
                                                         .color(log_color(line)),
-                                                );
-                                            }
-                                        });
-                                } else if let Some(line) = logs.front() {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(line)
-                                                .size(9.5)
-                                                .monospace()
-                                                .color(log_color(line)),
-                                        )
-                                        .truncate(),
-                                    );
-                                }
-                            });
+                                                )
+                                                .truncate(),
+                                            );
+                                        }
+                                    });
 
-                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                            egui::Frame::none()
-                                .fill(BG_CARD)
-                                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                                .rounding(egui::Rounding::same(8.0))
-                                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new("LIVE PATH")
+                                ui.add_space(6.0);
+                                egui::Frame::none()
+                                    .fill(BG_CARD)
+                                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                                    .rounding(egui::Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new("LIVE PATH")
+                                                .size(9.5)
+                                                .strong()
+                                                .monospace()
+                                                .color(ACCENT_AMBER),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} ({}) -> USB 303A:4001 -> {}",
+                                                platform_info.adapter_name,
+                                                platform_info.static_ip,
+                                                if wifi_status.connected {
+                                                    wifi_status.ssid.as_str()
+                                                } else {
+                                                    "Wi-Fi"
+                                                }
+                                            ))
                                             .size(9.5)
-                                            .strong()
                                             .monospace()
-                                            .color(ACCENT_AMBER),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ({}) -> USB 303A:4001 -> {}",
-                                            platform_info.adapter_name,
-                                            platform_info.static_ip,
-                                            if wifi_status.connected {
-                                                wifi_status.ssid.as_str()
-                                            } else {
-                                                "Wi-Fi"
-                                            }
-                                        ))
-                                        .size(9.5)
-                                        .monospace()
-                                        .color(TEXT_MUTED),
-                                    );
-                                });
-                        });
+                                            .color(TEXT_MUTED),
+                                        );
+                                    });
+                            });
                     },
                 );
             });

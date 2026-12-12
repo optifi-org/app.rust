@@ -289,6 +289,52 @@ pub fn arc_gauge(ui: &mut Ui, value: i64, max: i64) {
     );
 }
 
+fn resource_bar_card(
+    ui: &mut Ui,
+    title: &str,
+    summary: &str,
+    detail: &str,
+    frac: f32,
+    accent: Color32,
+) {
+    Frame::none()
+        .fill(BG_CONSOLE)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .rounding(Rounding::same(6.0))
+        .inner_margin(Margin::symmetric(9.0, 7.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).size(9.5).strong().monospace().color(accent));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(summary).size(9.5).strong().monospace().color(TEXT_PRIMARY));
+                });
+            });
+            ui.add_space(3.0);
+            let bar = egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                .desired_height(5.0)
+                .fill(accent);
+            ui.add(bar);
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(RichText::new(detail).size(8.8).monospace().color(TEXT_MUTED))
+                    .truncate(),
+            );
+        });
+}
+
+fn format_uptime_short(ms: u64) -> String {
+    let total_sec = ms / 1000;
+    let h = total_sec / 3600;
+    let m = (total_sec % 3600) / 60;
+    let s = total_sec % 60;
+    if h > 0 {
+        format!("{}h{:02}m", h, m)
+    } else {
+        format!("{:02}:{:02}", m, s)
+    }
+}
+
 pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
     Frame::none()
         .fill(BG_CARD)
@@ -297,14 +343,45 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
         .inner_margin(Margin::symmetric(12.0, 9.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new("ESP32 MEMORY & FLASH")
-                    .size(10.0)
-                    .strong()
-                    .monospace()
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("ESP32 HARDWARE, MEMORY & ROM")
+                        .size(10.0)
+                        .strong()
+                        .monospace()
+                        .color(TEXT_MUTED),
+                );
+                if sys.updated_once {
+                    let ps_str = match sys.power_mode {
+                        0 => "PS:NONE",
+                        1 => "PS:MIN",
+                        2 => "PS:MAX",
+                        _ => "PS:?",
+                    };
+                    let cred_str = match sys.cred_source {
+                        1 => "CRED:BUILD",
+                        2 => "CRED:NVS",
+                        3 => "CRED:DYN",
+                        _ => "CRED:NONE",
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}MHz | UP {} | CH {} | {} | {}",
+                                sys.cpu_mhz,
+                                format_uptime_short(sys.uptime_ms),
+                                sys.wifi_channel,
+                                ps_str,
+                                cred_str
+                            ))
+                            .size(9.2)
+                            .monospace()
+                            .color(ACCENT_CYAN),
+                        );
+                    });
+                }
+            });
+            ui.add_space(5.0);
             if !sys.updated_once {
                 ui.label(
                     RichText::new("Waiting for ESP32 sys stats...")
@@ -318,52 +395,106 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
 
             let int_used = sys.int_total.saturating_sub(sys.int_free);
             let psram_used = sys.psram_total.saturating_sub(sys.psram_free);
+            let part_free = sys.part_bytes.saturating_sub(sys.app_bytes);
+
             let (int_u_v, int_u_u) = format_bytes(int_used);
             let (int_t_v, int_t_u) = format_bytes(sys.int_total);
+            let (int_min_v, int_min_u) = format_bytes(sys.int_min_free);
+            let (int_blk_v, int_blk_u) = format_bytes(sys.int_largest_blk);
+            let (dma_v, dma_u) = format_bytes(sys.dma_free);
+
             let (ps_u_v, ps_u_u) = format_bytes(psram_used);
             let (ps_t_v, ps_t_u) = format_bytes(sys.psram_total);
+            let (ps_min_v, ps_min_u) = format_bytes(sys.psram_min_free);
+
             let (app_v, app_u) = format_bytes(sys.app_bytes);
             let (part_v, part_u) = format_bytes(sys.part_bytes);
+            let (pfree_v, pfree_u) = format_bytes(part_free);
             let (fl_v, fl_u) = format_bytes(sys.flash_bytes);
 
-            let int_pct = if sys.int_total > 0 {
-                (int_used * 100) / sys.int_total
+            let int_frac = if sys.int_total > 0 {
+                int_used as f32 / sys.int_total as f32
             } else {
-                0
+                0.0
             };
-            let app_pct = if sys.part_bytes > 0 {
-                (sys.app_bytes * 100) / sys.part_bytes
+            let ps_frac = if sys.psram_total > 0 {
+                psram_used as f32 / sys.psram_total as f32
             } else {
-                0
+                0.0
+            };
+            let app_frac = if sys.part_bytes > 0 {
+                sys.app_bytes as f32 / sys.part_bytes as f32
+            } else {
+                0.0
             };
 
-            ui.label(
-                RichText::new(format!(
-                    "SRAM  {}{} / {}{} ({}% used)",
-                    int_u_v, int_u_u, int_t_v, int_t_u, int_pct
-                ))
-                .size(9.5)
-                .monospace()
-                .color(ACCENT_CYAN),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "PSRAM {}{} / {}{}",
-                    ps_u_v, ps_u_u, ps_t_v, ps_t_u
-                ))
-                .size(9.5)
-                .monospace()
-                .color(ACCENT_EMERALD),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "FLASH {}{} / {}{} ({}% | {}{} chip)",
-                    app_v, app_u, part_v, part_u, app_pct, fl_v, fl_u
-                ))
-                .size(9.5)
-                .monospace()
-                .color(ACCENT_VIOLET),
-            );
+            ui.columns(3, |cols| {
+                resource_bar_card(
+                    &mut cols[0],
+                    "INTERNAL SRAM",
+                    &format!("{}{}/{}{} ({:.0}%)", int_u_v, int_u_u, int_t_v, int_t_u, int_frac * 100.0),
+                    &format!("min:{}{} blk:{}{} dma:{}{}", int_min_v, int_min_u, int_blk_v, int_blk_u, dma_v, dma_u),
+                    int_frac,
+                    if int_frac > 0.88 { ACCENT_RED } else { ACCENT_CYAN },
+                );
+                resource_bar_card(
+                    &mut cols[1],
+                    "OCTAL PSRAM",
+                    &format!("{}{}/{}{} ({:.1}%)", ps_u_v, ps_u_u, ps_t_v, ps_t_u, ps_frac * 100.0),
+                    &format!("min-free:{}{}", ps_min_v, ps_min_u),
+                    ps_frac,
+                    ACCENT_EMERALD,
+                );
+                resource_bar_card(
+                    &mut cols[2],
+                    "ROM / FLASH",
+                    &format!("{}{}/{}{} ({:.0}%)", app_v, app_u, part_v, part_u, app_frac * 100.0),
+                    &format!("free:{}{} | chip:{}{}", pfree_v, pfree_u, fl_v, fl_u),
+                    app_frac,
+                    if app_frac > 0.85 { ACCENT_AMBER } else { ACCENT_VIOLET },
+                );
+            });
+
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                proto_pill(
+                    ui,
+                    "POOL FREE",
+                    sys.usb_pool_free as u64,
+                    if sys.usb_pool_free < 16 { ACCENT_AMBER } else { ACCENT_CYAN },
+                );
+                proto_pill(
+                    ui,
+                    "POOL CAP",
+                    sys.usb_pool_total as u64,
+                    TEXT_MUTED,
+                );
+                proto_pill(
+                    ui,
+                    "DROPS",
+                    sys.pool_drops as u64,
+                    if sys.pool_drops > 0 { ACCENT_RED } else { ACCENT_EMERALD },
+                );
+                proto_pill(ui, "NAT ACTIVE", sys.nat_active as u64, ACCENT_EMERALD);
+                proto_pill(
+                    ui,
+                    "STACK URX",
+                    sys.urx_stack_hwm as u64,
+                    if sys.urx_stack_hwm > 0 && sys.urx_stack_hwm < 768 { ACCENT_AMBER } else { ACCENT_CYAN },
+                );
+                proto_pill(
+                    ui,
+                    "UTX",
+                    sys.utx_stack_hwm as u64,
+                    if sys.utx_stack_hwm > 0 && sys.utx_stack_hwm < 768 { ACCENT_AMBER } else { ACCENT_CYAN },
+                );
+                proto_pill(
+                    ui,
+                    "MAIN",
+                    sys.main_stack_hwm as u64,
+                    if sys.main_stack_hwm > 0 && sys.main_stack_hwm < 768 { ACCENT_AMBER } else { ACCENT_CYAN },
+                );
+            });
         });
 }
 
@@ -433,7 +564,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
                 .allow_zoom(false)
                 .allow_scroll(false)
                 .include_y(0.0)
-                .height(plot_height.max(180.0))
+                .height(plot_height.max(130.0))
                 .show(ui, |plot_ui| {
                     plot_ui.line(Line::new(points).color(ACCENT_CYAN).width(2.5));
                 });
