@@ -8,13 +8,21 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio::time::{interval, sleep, Duration, Instant, MissedTickBehavior};
 
-use crate::config::constants::{IPC_RECONNECT_DELAY_SECS, UI_BATCH_INTERVAL_MS};
+use crate::config::constants::{IPC_CMD_CONNECT_WIFI, IPC_RECONNECT_DELAY_SECS, UI_BATCH_INTERVAL_MS};
 use crate::ipc::create_platform_bridge;
 use crate::ipc::protocol::parse_ipc_line;
 use crate::state::dashboard_state::DashboardState;
 use crate::worker::visibility::{hyprland_socket_path, query_hyprland_window_visible};
 
 const HYPR_VISIBILITY_POLL_MS: u64 = 200;
+
+pub(crate) fn format_sent_ipc_log(cmd: &str) -> String {
+    let trimmed = cmd.trim();
+    if trimmed.starts_with(IPC_CMD_CONNECT_WIFI) {
+        return format!("IPC: Sent '{}'", IPC_CMD_CONNECT_WIFI);
+    }
+    format!("IPC: Sent '{}'", trimmed)
+}
 
 pub(crate) fn compute_should_repaint(
     focused: bool,
@@ -196,7 +204,7 @@ pub async fn run_ipc_worker(
                             }
                             maybe_request_repaint(&mut repaint_policy, &ctx_slot, &window_focused, &window_minimized).await;
                         } else if let Ok(mut s) = state.lock() {
-                            s.push_log(format!("IPC: Sent '{}'", cmd.trim()));
+                            s.push_log(format_sent_ipc_log(&cmd));
                         }
                     }
                     None => return,
@@ -214,7 +222,19 @@ pub async fn run_ipc_worker(
 
 #[cfg(test)]
 mod tests {
-    use super::compute_should_repaint;
+    use super::{compute_should_repaint, format_sent_ipc_log};
+
+    #[test]
+    fn redacts_connect_wifi_credentials_in_ui_log() {
+        assert_eq!(
+            format_sent_ipc_log("CONNECT_WIFI|486f6d65|736563726574\n"),
+            "IPC: Sent 'CONNECT_WIFI'"
+        );
+        assert_eq!(
+            format_sent_ipc_log("SET_PERFORMANCE"),
+            "IPC: Sent 'SET_PERFORMANCE'"
+        );
+    }
 
     #[test]
     fn keeps_updating_side_by_side_when_visible_and_pauses_in_background() {

@@ -28,6 +28,7 @@ pub const IPC_CMD_SET_BALANCED: &str = "SET_BALANCED";
 pub const IPC_CMD_SCAN_WIFI: &str = "SCAN_WIFI";
 pub const IPC_CMD_CONNECT_WIFI: &str = "CONNECT_WIFI";
 pub const IPC_CMD_FORGET_WIFI: &str = "FORGET_WIFI";
+pub const IPC_CMD_SET_TRACE: &str = "SET_TRACE";
 
 // Inbound IPC message prefixes (core/engine -> app/rust)
 pub const IPC_PREFIX_TELEMETRY: &str = "TELEMETRY|";

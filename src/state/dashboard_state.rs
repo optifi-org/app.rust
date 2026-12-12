@@ -131,10 +131,11 @@ impl DashboardState {
 
     pub fn apply_ipc_event(&mut self, event: IpcEvent) {
         match event {
-            IpcEvent::Telemetry(TelemetryData { bytes, usec }) => {
-                self.accumulator.total_latency_us += usec;
+            IpcEvent::Telemetry(TelemetryData { bytes, usec, count }) => {
+                let n = count.max(1);
+                self.accumulator.total_latency_us += usec.saturating_mul(n);
                 self.accumulator.total_bytes += bytes;
-                self.accumulator.packet_count += 1;
+                self.accumulator.packet_count += n;
             }
             IpcEvent::BridgeStats(stats) => {
                 self.bridge_stats = stats;
@@ -237,16 +238,27 @@ mod tests {
         state.apply_ipc_event(IpcEvent::Telemetry(TelemetryData {
             bytes: 100,
             usec: 30,
+            count: 1,
         }));
         state.apply_ipc_event(IpcEvent::Telemetry(TelemetryData {
             bytes: 200,
             usec: 50,
+            count: 1,
         }));
 
         state.flush_20hz_batch();
         assert_eq!(state.avg_latency_us, 40);
         assert_eq!(state.rolling_pps, 2);
         assert_eq!(state.latency_history.back().copied(), Some(40.0));
+
+        state.apply_ipc_event(IpcEvent::Telemetry(TelemetryData {
+            bytes: 4096,
+            usec: 15,
+            count: 8,
+        }));
+        state.flush_20hz_batch();
+        assert_eq!(state.avg_latency_us, 15);
+        assert_eq!(state.rolling_pps, 10);
     }
 
     #[test]

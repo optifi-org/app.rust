@@ -4,9 +4,9 @@
 
 use crate::config::constants::{
     IPC_CMD_CONNECT_WIFI, IPC_CMD_FORGET_WIFI, IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY,
-    IPC_CMD_SET_PERFORMANCE, IPC_PREFIX_BRIDGE_STATS, IPC_PREFIX_ESP_SYS, IPC_PREFIX_HW_STATUS,
-    IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT, IPC_PREFIX_PKT_STATS, IPC_PREFIX_TELEMETRY,
-    IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_SCAN, IPC_PREFIX_WIFI_STATUS,
+    IPC_CMD_SET_PERFORMANCE, IPC_CMD_SET_TRACE, IPC_PREFIX_BRIDGE_STATS, IPC_PREFIX_ESP_SYS,
+    IPC_PREFIX_HW_STATUS, IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT, IPC_PREFIX_PKT_STATS,
+    IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_SCAN, IPC_PREFIX_WIFI_STATUS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,7 @@ impl DriverPreset {
 pub struct TelemetryData {
     pub bytes: u64,
     pub usec: u64,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -204,6 +205,10 @@ pub fn format_forget_wifi_command() -> &'static str {
     IPC_CMD_FORGET_WIFI
 }
 
+pub fn format_set_trace_command(enabled: bool) -> String {
+    format!("{}|{}", IPC_CMD_SET_TRACE, if enabled { 1 } else { 0 })
+}
+
 pub fn format_ipc_command(cmd: &str) -> String {
     if cmd.ends_with('\n') {
         cmd.to_string()
@@ -223,7 +228,12 @@ pub fn parse_ipc_line(line: &str) -> Option<IpcEvent> {
         if parts.len() >= 3 {
             let bytes = parts[1].parse::<u64>().unwrap_or(0);
             let usec = parts[2].parse::<u64>().unwrap_or(0);
-            return Some(IpcEvent::Telemetry(TelemetryData { bytes, usec }));
+            let count = parts
+                .get(3)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(1)
+                .max(1);
+            return Some(IpcEvent::Telemetry(TelemetryData { bytes, usec, count }));
         }
         return None;
     }
@@ -361,9 +371,20 @@ mod tests {
             parse_ipc_line("TELEMETRY|256|42\n"),
             Some(IpcEvent::Telemetry(TelemetryData {
                 bytes: 256,
-                usec: 42
+                usec: 42,
+                count: 1,
             }))
         );
+        assert_eq!(
+            parse_ipc_line("TELEMETRY|1280|25|10\n"),
+            Some(IpcEvent::Telemetry(TelemetryData {
+                bytes: 1280,
+                usec: 25,
+                count: 10,
+            }))
+        );
+        assert_eq!(format_set_trace_command(true), "SET_TRACE|1");
+        assert_eq!(format_set_trace_command(false), "SET_TRACE|0");
         assert_eq!(
             parse_ipc_line("MSG|BRIDGE_STATS|12|34|32"),
             Some(IpcEvent::BridgeStats(BridgeStats {

@@ -292,7 +292,8 @@ pub fn arc_gauge(ui: &mut Ui, value: i64, max: i64) {
 fn resource_bar_card(
     ui: &mut Ui,
     title: &str,
-    summary: &str,
+    pct_badge: &str,
+    usage_line: &str,
     detail: &str,
     frac: f32,
     accent: Color32,
@@ -305,10 +306,25 @@ fn resource_bar_card(
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(9.5).strong().monospace().color(accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(summary).size(9.5).strong().monospace().color(TEXT_PRIMARY));
+                    ui.label(
+                        RichText::new(pct_badge)
+                            .size(9.5)
+                            .strong()
+                            .monospace()
+                            .color(TEXT_PRIMARY),
+                    );
                 });
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .size(9.3)
+                            .strong()
+                            .monospace()
+                            .color(accent),
+                    )
+                    .truncate(),
+                );
             });
             ui.add_space(3.0);
             let bar = egui::ProgressBar::new(frac.clamp(0.0, 1.0))
@@ -317,7 +333,11 @@ fn resource_bar_card(
             ui.add(bar);
             ui.add_space(3.0);
             ui.add(
-                egui::Label::new(RichText::new(detail).size(8.8).monospace().color(TEXT_MUTED))
+                egui::Label::new(RichText::new(usage_line).size(9.0).strong().monospace().color(TEXT_PRIMARY))
+                    .truncate(),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(detail).size(8.6).monospace().color(TEXT_MUTED))
                     .truncate(),
             );
         });
@@ -335,7 +355,8 @@ fn format_uptime_short(ms: u64) -> String {
     }
 }
 
-pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
+pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats, show_details: bool) -> bool {
+    let mut toggled = false;
     Frame::none()
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
@@ -344,27 +365,36 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("ESP32 HARDWARE, MEMORY & ROM")
-                        .size(10.0)
-                        .strong()
-                        .monospace()
-                        .color(TEXT_MUTED),
-                );
-                if sys.updated_once {
-                    let ps_str = match sys.power_mode {
-                        0 => "PS:NONE",
-                        1 => "PS:MIN",
-                        2 => "PS:MAX",
-                        _ => "PS:?",
-                    };
-                    let cred_str = match sys.cred_source {
-                        1 => "CRED:BUILD",
-                        2 => "CRED:NVS",
-                        3 => "CRED:DYN",
-                        _ => "CRED:NONE",
-                    };
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(
+                            RichText::new(if show_details {
+                                "HIDE [M]"
+                            } else {
+                                "DETAILS [M]"
+                            })
+                            .size(9.2)
+                            .monospace()
+                            .color(ACCENT_CYAN),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        toggled = true;
+                    }
+                    if sys.updated_once {
+                        let ps_str = match sys.power_mode {
+                            0 => "PS:NONE",
+                            1 => "PS:MIN",
+                            2 => "PS:MAX",
+                            _ => "PS:?",
+                        };
+                        let cred_str = match sys.cred_source {
+                            1 => "CRED:BUILD",
+                            2 => "CRED:NVS",
+                            3 => "CRED:DYN",
+                            _ => "CRED:NONE",
+                        };
                         ui.label(
                             RichText::new(format!(
                                 "{}MHz | UP {} | CH {} | {} | {}",
@@ -374,12 +404,22 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
                                 ps_str,
                                 cred_str
                             ))
-                            .size(9.2)
+                            .size(9.0)
                             .monospace()
                             .color(ACCENT_CYAN),
                         );
-                    });
-                }
+                    }
+                });
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("ESP32 HARDWARE TIERS")
+                            .size(10.0)
+                            .strong()
+                            .monospace()
+                            .color(TEXT_MUTED),
+                    )
+                    .truncate(),
+                );
             });
             ui.add_space(5.0);
             if !sys.updated_once {
@@ -428,19 +468,52 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
                 0.0
             };
 
+            if !show_details {
+                ui.horizontal_wrapped(|ui| {
+                    proto_pill_text(
+                        ui,
+                        "HOT SRAM",
+                        &format!("{}{}/{} ({:.0}%)", int_u_v, int_u_u, format!("{}{}", int_t_v, int_t_u), int_frac * 100.0),
+                        if int_frac > 0.85 { ACCENT_RED } else { ACCENT_CYAN },
+                    );
+                    proto_pill_text(
+                        ui,
+                        "PSRAM BURST",
+                        &format!("{}{}/{} ({:.1}%)", ps_u_v, ps_u_u, format!("{}{}", ps_t_v, ps_t_u), ps_frac * 100.0),
+                        ACCENT_EMERALD,
+                    );
+                    proto_pill_text(
+                        ui,
+                        "FLASH",
+                        &format!("{:.0}%", app_frac * 100.0),
+                        if app_frac > 0.85 { ACCENT_AMBER } else { ACCENT_VIOLET },
+                    );
+                    proto_pill_text(
+                        ui,
+                        "POOL",
+                        &format!("{}/{}", sys.usb_pool_free, sys.usb_pool_total),
+                        if sys.usb_pool_free < 16 { ACCENT_AMBER } else { ACCENT_CYAN },
+                    );
+                    proto_pill(ui, "NAT", sys.nat_active as u64, ACCENT_EMERALD);
+                });
+                return;
+            }
+
             ui.columns(3, |cols| {
                 resource_bar_card(
                     &mut cols[0],
-                    "INTERNAL SRAM",
-                    &format!("{}{}/{}{} ({:.0}%)", int_u_v, int_u_u, int_t_v, int_t_u, int_frac * 100.0),
+                    "HOT SRAM (DMA)",
+                    &format!("{:.0}%", int_frac * 100.0),
+                    &format!("{}{} / {}{}", int_u_v, int_u_u, int_t_v, int_t_u),
                     &format!("min:{}{} blk:{}{} dma:{}{}", int_min_v, int_min_u, int_blk_v, int_blk_u, dma_v, dma_u),
                     int_frac,
-                    if int_frac > 0.88 { ACCENT_RED } else { ACCENT_CYAN },
+                    if int_frac > 0.85 { ACCENT_RED } else { ACCENT_CYAN },
                 );
                 resource_bar_card(
                     &mut cols[1],
-                    "OCTAL PSRAM",
-                    &format!("{}{}/{}{} ({:.1}%)", ps_u_v, ps_u_u, ps_t_v, ps_t_u, ps_frac * 100.0),
+                    "COLD PSRAM (BURST)",
+                    &format!("{:.1}%", ps_frac * 100.0),
+                    &format!("{}{} / {}{}", ps_u_v, ps_u_u, ps_t_v, ps_t_u),
                     &format!("min-free:{}{}", ps_min_v, ps_min_u),
                     ps_frac,
                     ACCENT_EMERALD,
@@ -448,7 +521,8 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
                 resource_bar_card(
                     &mut cols[2],
                     "ROM / FLASH",
-                    &format!("{}{}/{}{} ({:.0}%)", app_v, app_u, part_v, part_u, app_frac * 100.0),
+                    &format!("{:.0}%", app_frac * 100.0),
+                    &format!("{}{} / {}{}", app_v, app_u, part_v, part_u),
                     &format!("free:{}{} | chip:{}{}", pfree_v, pfree_u, fl_v, fl_u),
                     app_frac,
                     if app_frac > 0.85 { ACCENT_AMBER } else { ACCENT_VIOLET },
@@ -490,12 +564,13 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
                 );
                 proto_pill(
                     ui,
-                    "MAIN",
+                    "CTRL",
                     sys.main_stack_hwm as u64,
                     if sys.main_stack_hwm > 0 && sys.main_stack_hwm < 768 { ACCENT_AMBER } else { ACCENT_CYAN },
                 );
             });
         });
+    toggled
 }
 
 pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
@@ -571,7 +646,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
         });
 }
 
-fn proto_pill(ui: &mut Ui, name: &str, count: u64, color: Color32) {
+fn proto_pill_text(ui: &mut Ui, name: &str, value: &str, color: Color32) {
     Frame::none()
         .fill(Color32::from_rgb(20, 24, 34))
         .stroke(Stroke::new(1.0, Color32::from_rgb(44, 50, 68)))
@@ -580,16 +655,20 @@ fn proto_pill(ui: &mut Ui, name: &str, count: u64, color: Color32) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new(name).size(9.5).strong().monospace().color(color));
+                ui.label(RichText::new(name).size(9.2).strong().monospace().color(color));
                 ui.label(
-                    RichText::new(count.to_string())
-                        .size(9.5)
+                    RichText::new(value)
+                        .size(9.2)
                         .strong()
                         .monospace()
                         .color(TEXT_PRIMARY),
                 );
             });
         });
+}
+
+fn proto_pill(ui: &mut Ui, name: &str, count: u64, color: Color32) {
+    proto_pill_text(ui, name, &count.to_string(), color);
 }
 
 pub fn packet_details_panel(
@@ -608,21 +687,6 @@ pub fn packet_details_panel(
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("PROTOCOLS")
-                        .size(10.0)
-                        .strong()
-                        .monospace()
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(6.0);
-                proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
-                proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
-                proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
-                proto_pill(ui, "ICMP", stats.icmp, ACCENT_VIOLET);
-                proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
-                proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(
@@ -636,6 +700,21 @@ pub fn packet_details_panel(
                     {
                         toggled = true;
                     }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("PROTOCOLS")
+                            .size(10.0)
+                            .strong()
+                            .monospace()
+                            .color(TEXT_MUTED),
+                    );
+                    proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
+                    proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
+                    proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
+                    proto_pill(ui, "ICMP", stats.icmp, ACCENT_VIOLET);
+                    proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
+                    proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
                 });
             });
 

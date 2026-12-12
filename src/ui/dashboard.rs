@@ -10,7 +10,7 @@ use eframe::egui::{self, Button, CursorIcon, RichText};
 
 use crate::config::constants::{IPC_CMD_SCAN_WIFI, MAX_USB_CREDITS};
 use crate::ipc::protocol::{
-    format_connect_wifi_command, format_forget_wifi_command, DriverPreset,
+    format_connect_wifi_command, format_forget_wifi_command, format_set_trace_command, DriverPreset,
 };
 use crate::state::dashboard_state::DashboardState;
 use crate::ui::theme::{
@@ -29,6 +29,7 @@ pub struct OptiFiApp {
     window_minimized: Arc<AtomicBool>,
     show_event_log: bool,
     show_packet_trace: bool,
+    show_esp_details: bool,
     wifi_ssid_input: String,
     wifi_pass_input: String,
     wifi_selected_open: bool,
@@ -51,6 +52,7 @@ impl OptiFiApp {
             window_minimized,
             show_event_log: false,
             show_packet_trace: false,
+            show_esp_details: false,
             wifi_ssid_input: String::new(),
             wifi_pass_input: String::new(),
             wifi_selected_open: false,
@@ -100,6 +102,17 @@ impl OptiFiApp {
         }
         let _ = self.cmd_tx.send(format_forget_wifi_command().to_string());
     }
+
+    fn toggle_packet_trace(&mut self) {
+        self.show_packet_trace = !self.show_packet_trace;
+        if let Ok(mut s) = self.state.lock() {
+            s.push_log(format!(
+                "DIAG: On-demand packet trace -> {}",
+                if self.show_packet_trace { "ON" } else { "OFF" }
+            ));
+        }
+        let _ = self.cmd_tx.send(format_set_trace_command(self.show_packet_trace));
+    }
 }
 
 impl eframe::App for OptiFiApp {
@@ -123,7 +136,9 @@ impl eframe::App for OptiFiApp {
                 } else if i.key_pressed(egui::Key::L) {
                     self.show_event_log = !self.show_event_log;
                 } else if i.key_pressed(egui::Key::P) {
-                    self.show_packet_trace = !self.show_packet_trace;
+                    self.toggle_packet_trace();
+                } else if i.key_pressed(egui::Key::M) {
+                    self.show_esp_details = !self.show_esp_details;
                 }
             });
         }
@@ -355,7 +370,13 @@ impl eframe::App for OptiFiApp {
                         });
 
                         ui.add_space(8.0);
-                        let esp_panel_reserved = if esp_sys.updated_once { 132.0 } else { 58.0 };
+                        let esp_panel_reserved = if !esp_sys.updated_once {
+                            58.0
+                        } else if self.show_esp_details {
+                            152.0
+                        } else {
+                            70.0
+                        };
                         let bottom_reserved = (if self.show_packet_trace { 172.0 } else { 44.0 }) + esp_panel_reserved;
                         let plot_height = (ui.available_height() - bottom_reserved - 38.0).max(130.0);
                         latency_plot(ui, &latency_history, plot_height);
@@ -367,11 +388,13 @@ impl eframe::App for OptiFiApp {
                             &packet_events,
                             self.show_packet_trace,
                         ) {
-                            self.show_packet_trace = !self.show_packet_trace;
+                            self.toggle_packet_trace();
                         }
 
                         ui.add_space(8.0);
-                        esp_resources_panel(ui, &esp_sys);
+                        if esp_resources_panel(ui, &esp_sys, self.show_esp_details) {
+                            self.show_esp_details = !self.show_esp_details;
+                        }
                     },
                 );
 
@@ -518,6 +541,27 @@ impl eframe::App for OptiFiApp {
                                                             .show(ui, |ui| {
                                                                 ui.set_min_width(ui.available_width());
                                                                 ui.horizontal(|ui| {
+                                                                    ui.with_layout(
+                                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                                        |ui| {
+                                                                            ui.label(
+                                                                                RichText::new(format!("{}dBm", net.rssi))
+                                                                                    .size(8.6)
+                                                                                    .monospace()
+                                                                                    .color(sig_color),
+                                                                            );
+                                                                            ui.label(
+                                                                                RichText::new(format!(
+                                                                                    "{} c{}",
+                                                                                    net.auth_label(),
+                                                                                    net.channel
+                                                                                ))
+                                                                                .size(8.3)
+                                                                                .monospace()
+                                                                                .color(TEXT_MUTED),
+                                                                            );
+                                                                        },
+                                                                    );
                                                                     ui.add(
                                                                         egui::Label::new(
                                                                             RichText::new(if active {
@@ -535,27 +579,6 @@ impl eframe::App for OptiFiApp {
                                                                             }),
                                                                         )
                                                                         .truncate(),
-                                                                    );
-                                                                    ui.with_layout(
-                                                                        egui::Layout::right_to_left(egui::Align::Center),
-                                                                        |ui| {
-                                                                            ui.label(
-                                                                                RichText::new(format!("{}dBm", net.rssi))
-                                                                                    .size(8.8)
-                                                                                    .monospace()
-                                                                                    .color(sig_color),
-                                                                            );
-                                                                            ui.label(
-                                                                                RichText::new(format!(
-                                                                                    "{} c{}",
-                                                                                    net.auth_label(),
-                                                                                    net.channel
-                                                                                ))
-                                                                                .size(8.5)
-                                                                                .monospace()
-                                                                                .color(TEXT_MUTED),
-                                                                            );
-                                                                        },
                                                                     );
                                                                 });
                                                             });
