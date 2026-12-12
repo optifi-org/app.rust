@@ -298,5 +298,9 @@ mod tests {
             "# OptiFi daily-driver DNS\nnameserver 1.1.1.1\n"
         ));
         assert!(!resolv_contains_optifi_dns("nameserver 192.168.1.1\n"));
+
+        let win_cleanup = build_windows_cleanup_script();
+        assert!(win_cleanup.contains("8.8.8.8/32"));
+        assert!(win_cleanup.contains("Clear-DnsClientCache"));
     }
 }
