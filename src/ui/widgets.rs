@@ -14,6 +14,53 @@ use crate::ui::theme::{
     TEXT_PRIMARY,
 };
 
+pub fn split_row(
+    ui: &mut Ui,
+    min_height: f32,
+    add_left: impl FnOnce(&mut Ui),
+    add_right: impl FnOnce(&mut Ui),
+) {
+    let avail = ui.available_rect_before_wrap();
+    let row_height = min_height.max(ui.spacing().interact_size.y);
+    let row_rect = egui::Rect::from_min_max(
+        avail.min,
+        Pos2::new(avail.max.x, avail.min.y + row_height),
+    );
+
+    let right_rect = {
+        let mut right_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(row_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        add_right(&mut right_ui);
+        right_ui.min_rect()
+    };
+
+    let gap = ui.spacing().item_spacing.x;
+    let left_max_x = (right_rect.min.x - gap).max(avail.min.x + 24.0);
+    let left_bounds = egui::Rect::from_min_max(
+        avail.min,
+        Pos2::new(left_max_x, row_rect.max.y.max(right_rect.max.y)),
+    );
+
+    let left_rect = {
+        let mut left_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(left_bounds)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let prev_clip = left_ui.clip_rect();
+        left_ui.set_clip_rect(prev_clip.intersect(left_bounds));
+        add_left(&mut left_ui);
+        left_ui.min_rect()
+    };
+
+    let final_bottom = row_rect.max.y.max(left_rect.max.y).max(right_rect.max.y);
+    let final_rect = egui::Rect::from_min_max(avail.min, Pos2::new(avail.max.x, final_bottom));
+    ui.advance_cursor_after_rect(final_rect);
+}
+
 pub fn format_bytes(bytes: u64) -> (String, &'static str) {
     if bytes >= 1_073_741_824 {
         (format!("{:.2}", bytes as f64 / 1_073_741_824.0), "GB")
@@ -305,8 +352,22 @@ fn resource_bar_card(
         .inner_margin(Margin::symmetric(9.0, 7.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            split_row(
+                ui,
+                18.0,
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .size(9.3)
+                                .strong()
+                                .monospace()
+                                .color(accent),
+                        )
+                        .truncate(),
+                    );
+                },
+                |ui| {
                     ui.label(
                         RichText::new(pct_badge)
                             .size(9.5)
@@ -314,18 +375,8 @@ fn resource_bar_card(
                             .monospace()
                             .color(TEXT_PRIMARY),
                     );
-                });
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .size(9.3)
-                            .strong()
-                            .monospace()
-                            .color(accent),
-                    )
-                    .truncate(),
-                );
-            });
+                },
+            );
             ui.add_space(3.0);
             let bar = egui::ProgressBar::new(frac.clamp(0.0, 1.0))
                 .desired_height(5.0)
@@ -364,8 +415,22 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats, show_details: bool
         .inner_margin(Margin::symmetric(12.0, 9.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            split_row(
+                ui,
+                22.0,
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("ESP32 HARDWARE TIERS")
+                                .size(10.0)
+                                .strong()
+                                .monospace()
+                                .color(TEXT_MUTED),
+                        )
+                        .truncate(),
+                    );
+                },
+                |ui| {
                     if ui
                         .button(
                             RichText::new(if show_details {
@@ -409,18 +474,8 @@ pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats, show_details: bool
                             .color(ACCENT_CYAN),
                         );
                     }
-                });
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("ESP32 HARDWARE TIERS")
-                            .size(10.0)
-                            .strong()
-                            .monospace()
-                            .color(TEXT_MUTED),
-                    )
-                    .truncate(),
-                );
-            });
+                },
+            );
             ui.add_space(5.0);
             if !sys.updated_once {
                 ui.label(
@@ -590,15 +645,22 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
         .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("REAL-TIME BRIDGE LATENCY (μs)")
-                        .size(10.5)
-                        .strong()
-                        .monospace()
-                        .color(TEXT_MUTED),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            split_row(
+                ui,
+                18.0,
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("REAL-TIME BRIDGE LATENCY (μs)")
+                                .size(10.5)
+                                .strong()
+                                .monospace()
+                                .color(TEXT_MUTED),
+                        )
+                        .truncate(),
+                    );
+                },
+                |ui| {
                     if has_samples {
                         ui.label(
                             RichText::new(format!("PEAK: {:.0}μs", max_us))
@@ -622,8 +684,8 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
                             .color(ACCENT_EMERALD),
                         );
                     }
-                });
-            });
+                },
+            );
             ui.add_space(6.0);
 
             let points: PlotPoints = samples
@@ -686,8 +748,29 @@ pub fn packet_details_panel(
         .inner_margin(Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let inline_pills = ui.available_width() >= 560.0;
+            split_row(
+                ui,
+                22.0,
+                |ui| {
+                    ui.label(
+                        RichText::new("PROTOCOLS")
+                            .size(10.0)
+                            .strong()
+                            .monospace()
+                            .color(TEXT_MUTED),
+                    );
+                    if inline_pills {
+                        ui.add_space(4.0);
+                        proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
+                        proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
+                        proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
+                        proto_pill(ui, "ICMP", stats.icmp, ACCENT_VIOLET);
+                        proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
+                        proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
+                    }
+                },
+                |ui| {
                     if ui
                         .button(
                             RichText::new(if show_trace { "HIDE [P]" } else { "TRACE [P]" })
@@ -700,15 +783,11 @@ pub fn packet_details_panel(
                     {
                         toggled = true;
                     }
-                });
+                },
+            );
+            if !inline_pills {
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("PROTOCOLS")
-                            .size(10.0)
-                            .strong()
-                            .monospace()
-                            .color(TEXT_MUTED),
-                    );
                     proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
                     proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
                     proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
@@ -716,7 +795,7 @@ pub fn packet_details_panel(
                     proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
                     proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
                 });
-            });
+            }
 
             if show_trace {
                 ui.add_space(6.0);
