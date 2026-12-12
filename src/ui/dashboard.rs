@@ -4,23 +4,29 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use eframe::egui::{self, Button, CursorIcon, RichText};
 
 use crate::config::constants::{IPC_CMD_SCAN_WIFI, MAX_USB_CREDITS};
 use crate::ipc::protocol::{
-    format_connect_wifi_command, format_forget_wifi_command, format_set_trace_command, DriverPreset,
+    format_connect_wifi_command, format_forget_wifi_command, format_set_trace_command,
+    format_shutdown_bridge_command, DriverPreset,
 };
 use crate::state::dashboard_state::DashboardState;
 use crate::ui::theme::{
     apply_cyber_theme, ACCENT_AMBER, ACCENT_CYAN, ACCENT_EMERALD, ACCENT_RED, ACCENT_VIOLET,
-    BG_CARD, BG_CARD_HOVER, BG_CONSOLE, BG_PRIMARY, BORDER_CYAN, BORDER_SUBTLE, TEXT_MUTED,
-    TEXT_PRIMARY,
+    BG_CARD, BG_CARD_HOVER, BG_CONSOLE, BG_PRIMARY, BORDER_CYAN, BORDER_RED, BORDER_SUBTLE,
+    TEXT_MUTED, TEXT_PRIMARY,
 };
 use crate::ui::widgets::{
     arc_gauge, esp_resources_panel, format_bytes, format_latency, latency_plot,
     packet_details_panel, preset_card, split_row, stat_tile, status_badge, status_panel,
+};
+use crate::worker::service_ctl::{
+    probe_host_bridge_status, spawn_delete_service, spawn_restore_host_network,
+    spawn_start_service, HostBridgeStatus,
 };
 
 pub struct OptiFiApp {
@@ -35,6 +41,9 @@ pub struct OptiFiApp {
     wifi_pass_input: String,
     wifi_selected_open: bool,
     show_wifi_pass: bool,
+    host_status: HostBridgeStatus,
+    probe_after: Instant,
+    confirm_delete_service: bool,
 }
 
 impl OptiFiApp {
@@ -58,6 +67,9 @@ impl OptiFiApp {
             wifi_pass_input: String::new(),
             wifi_selected_open: false,
             show_wifi_pass: false,
+            host_status: probe_host_bridge_status(),
+            probe_after: Instant::now() + Duration::from_secs(2),
+            confirm_delete_service: false,
         }
     }
 
@@ -118,7 +130,7 @@ impl OptiFiApp {
     pub fn draw_dashboard(
         &mut self,
         ctx: &egui::Context,
-    ) -> (egui::Rect, egui::Rect, egui::Rect, egui::Rect, egui::Rect) {
+    ) -> (egui::Rect, egui::Rect, egui::Rect, egui::Rect, egui::Rect, egui::Rect) {
         let snapshot = {
             let guard = self.state.lock().expect("DashboardState mutex poisoned");
             (
@@ -162,6 +174,11 @@ impl OptiFiApp {
             platform_info,
         ) = snapshot;
 
+        let now = Instant::now();
+        if now >= self.probe_after {
+            self.host_status = probe_host_bridge_status();
+            self.probe_after = now + Duration::from_secs(2);
+        }
         let has_traffic = bridge_stats.tx > 0 || bridge_stats.rx > 0;
         let uptime_str = match connected_since {
             Some(ts) => {
@@ -178,6 +195,8 @@ impl OptiFiApp {
 
         let screen_w = ctx.screen_rect().width().max(720.0);
         let sidebar_width = (screen_w * 0.25).clamp(250.0, 320.0);
+        let header_right_width = (screen_w * 0.30).clamp(250.0, 320.0);
+        let mut hdr_left_clip_rect = egui::Rect::NOTHING;
 
         let header_resp = egui::TopBottomPanel::top("optifi_header_bar")
             .show_separator_line(false)
@@ -196,6 +215,7 @@ impl OptiFiApp {
                     ui,
                     32.0,
                     |ui| {
+                        hdr_left_clip_rect = ui.clip_rect().intersect(ui.max_rect());
                         ui.label(
                             RichText::new("OPTIFI")
                                 .size(21.0)
@@ -219,8 +239,10 @@ impl OptiFiApp {
                         status_badge(ui, "WIFI", is_connected && wifi_status.connected);
                     },
                     |ui| {
-                        ui.vertical(|ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(header_right_width, 32.0),
+                            egui::Layout::top_down(egui::Align::Max),
+                            |ui| {
                                 ui.label(
                                     RichText::new(if is_connected {
                                         format!("ENGINE ACTIVE | UP {}", uptime_str)
@@ -248,8 +270,8 @@ impl OptiFiApp {
                                     .monospace()
                                     .color(ACCENT_CYAN),
                                 );
-                            });
-                        });
+                            },
+                        );
                     },
                 );
                 ui.add_space(6.0);
@@ -659,6 +681,161 @@ impl OptiFiApp {
                                     .wrap(),
                                 );
                             });
+
+                        ui.add_space(6.0);
+                        egui::Frame::none()
+                            .fill(BG_CARD)
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                if self.host_status.stale_dns_detected
+                                    || (self.host_status.tap_present && !is_connected)
+                                {
+                                    BORDER_RED
+                                } else {
+                                    BORDER_SUBTLE
+                                },
+                            ))
+                            .rounding(egui::Rounding::same(8.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                split_row(
+                                    ui,
+                                    18.0,
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new("BRIDGE & SERVICE")
+                                                .size(9.5)
+                                                .strong()
+                                                .monospace()
+                                                .color(TEXT_MUTED),
+                                        );
+                                    },
+                                    |ui| {
+                                        let (tag, col) =
+                                            if self.host_status.stale_dns_detected && !is_connected {
+                                                ("DNS NEEDS CLEANUP", ACCENT_RED)
+                                            } else if self.host_status.service_installed {
+                                                ("SVC INSTALLED", ACCENT_EMERALD)
+                                            } else {
+                                                ("PORTABLE", TEXT_MUTED)
+                                            };
+                                        ui.label(
+                                            RichText::new(tag)
+                                                .size(8.8)
+                                                .strong()
+                                                .monospace()
+                                                .color(col),
+                                        );
+                                    },
+                                );
+                                ui.add_space(4.0);
+
+                                let stop_label = if is_connected {
+                                    "SHUTDOWN BRIDGE & RESTORE NET"
+                                } else {
+                                    "RESTORE HOST NET / CLEANUP"
+                                };
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new(stop_label)
+                                                .size(9.2)
+                                                .strong()
+                                                .monospace()
+                                                .color(ACCENT_AMBER),
+                                        )
+                                        .min_size(egui::vec2(ui.available_width(), 24.0))
+                                        .fill(BG_CARD_HOVER)
+                                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    if is_connected {
+                                        if let Ok(mut s) = self.state.lock() {
+                                            s.push_log("SYSTEM: Stopping bridge & restoring host network...".to_string());
+                                        }
+                                        let _ = self.cmd_tx.send(format_shutdown_bridge_command().to_string());
+                                    }
+                                    spawn_restore_host_network(Arc::clone(&self.state), is_connected);
+                                    self.probe_after = Instant::now() + Duration::from_secs(1);
+                                }
+
+                                if self.host_status.service_installed {
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        if !is_connected
+                                            && ui
+                                                .add(
+                                                    Button::new(
+                                                        RichText::new("START SVC")
+                                                            .size(9.0)
+                                                            .strong()
+                                                            .monospace()
+                                                            .color(ACCENT_CYAN),
+                                                    )
+                                                    .min_size(egui::vec2(96.0, 22.0))
+                                                    .fill(BG_CARD_HOVER)
+                                                    .stroke(egui::Stroke::new(1.0, BORDER_CYAN)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .clicked()
+                                        {
+                                            spawn_start_service(Arc::clone(&self.state));
+                                            self.probe_after = Instant::now() + Duration::from_secs(1);
+                                        }
+
+                                        let del_label = if self.confirm_delete_service {
+                                            "CONFIRM DELETE?"
+                                        } else {
+                                            "DELETE SERVICE"
+                                        };
+                                        if ui
+                                            .add(
+                                                Button::new(
+                                                    RichText::new(del_label)
+                                                        .size(9.0)
+                                                        .strong()
+                                                        .monospace()
+                                                        .color(ACCENT_RED),
+                                                )
+                                                .min_size(egui::vec2(108.0, 22.0))
+                                                .fill(BG_CONSOLE)
+                                                .stroke(egui::Stroke::new(1.0, BORDER_RED)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            if self.confirm_delete_service {
+                                                self.confirm_delete_service = false;
+                                                if is_connected {
+                                                    let _ = self
+                                                        .cmd_tx
+                                                        .send(format_shutdown_bridge_command().to_string());
+                                                }
+                                                spawn_delete_service(Arc::clone(&self.state));
+                                                self.probe_after = Instant::now() + Duration::from_secs(1);
+                                            } else {
+                                                self.confirm_delete_service = true;
+                                            }
+                                        }
+
+                                        if self.confirm_delete_service
+                                            && ui
+                                                .small_button(
+                                                    RichText::new("CANCEL")
+                                                        .size(8.8)
+                                                        .monospace()
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .clicked()
+                                        {
+                                            self.confirm_delete_service = false;
+                                        }
+                                    });
+                                }
+                            });
                     });
             });
 
@@ -809,6 +986,7 @@ impl OptiFiApp {
             });
 
         (
+            hdr_left_clip_rect,
             header_resp.response.rect,
             side_resp.response.rect,
             central_resp.response.rect,
@@ -921,6 +1099,14 @@ mod tests {
             wifi_pass_input: String::new(),
             wifi_selected_open: false,
             show_wifi_pass: false,
+            host_status: HostBridgeStatus {
+                service_installed: true,
+                service_active: true,
+                stale_dns_detected: false,
+                tap_present: true,
+            },
+            probe_after: Instant::now() + Duration::from_secs(3600),
+            confirm_delete_service: false,
         }
     }
 
@@ -951,10 +1137,18 @@ mod tests {
                     latest = rects;
                 }
 
-                let (hdr_r, side_r, cen_r, proto_r, esp_r) = latest.expect("layout rects missing");
+                let (hdr_left_r, hdr_r, side_r, cen_r, proto_r, esp_r) =
+                    latest.expect("layout rects missing");
                 eprintln!(
-                    "[LAYOUT {}x{} details={}] hdr={:?} side={:?} cen={:?} proto={:?} esp={:?}",
-                    w, h, details, hdr_r, side_r, cen_r, proto_r, esp_r
+                    "[LAYOUT {}x{} details={}] hdr_left={:?} hdr={:?} side={:?} cen={:?} proto={:?} esp={:?}",
+                    w, h, details, hdr_left_r, hdr_r, side_r, cen_r, proto_r, esp_r
+                );
+                assert!(
+                    hdr_left_r.width() >= 540.0,
+                    "header left brand+badges clipped at {}x{}: {:?}",
+                    w,
+                    h,
+                    hdr_left_r
                 );
                 assert!(hdr_r.width() >= w - 2.0, "header width invalid: {:?}", hdr_r);
                 assert!(side_r.width() >= 240.0, "sidebar crushed at {}x{}: {:?}", w, h, side_r);

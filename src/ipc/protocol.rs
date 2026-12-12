@@ -4,7 +4,8 @@
 
 use crate::config::constants::{
     IPC_CMD_CONNECT_WIFI, IPC_CMD_FORGET_WIFI, IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY,
-    IPC_CMD_SET_PERFORMANCE, IPC_CMD_SET_TRACE, IPC_PREFIX_BRIDGE_STATS, IPC_PREFIX_ESP_SYS,
+    IPC_CMD_SET_PERFORMANCE, IPC_CMD_SET_TRACE, IPC_CMD_SHUTDOWN_BRIDGE, IPC_PREFIX_BRIDGE_STATS,
+    IPC_PREFIX_ESP_SYS,
     IPC_PREFIX_HW_STATUS, IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT, IPC_PREFIX_PKT_STATS,
     IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_SCAN, IPC_PREFIX_WIFI_STATUS,
 };
@@ -207,6 +208,10 @@ pub fn format_forget_wifi_command() -> &'static str {
 
 pub fn format_set_trace_command(enabled: bool) -> String {
     format!("{}|{}", IPC_CMD_SET_TRACE, if enabled { 1 } else { 0 })
+}
+
+pub fn format_shutdown_bridge_command() -> &'static str {
+    IPC_CMD_SHUTDOWN_BRIDGE
 }
 
 pub fn format_ipc_command(cmd: &str) -> String {
@@ -475,6 +480,7 @@ mod tests {
             format_connect_wifi_command("Home 5", "a|b"),
             "CONNECT_WIFI|486f6d652035|617c62"
         );
+        assert_eq!(format_shutdown_bridge_command(), "SHUTDOWN_BRIDGE");
         assert_eq!(parse_ipc_line("UNKNOWN"), None);
     }
 
