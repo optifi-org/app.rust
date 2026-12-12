@@ -3,3 +3,4 @@
 // External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
 pub mod ipc_worker;
+pub mod visibility;

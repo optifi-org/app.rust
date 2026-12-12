@@ -28,13 +28,15 @@ fn main() -> eframe::Result<()> {
 
     let shared_state = Arc::new(Mutex::new(DashboardState::default()));
     let egui_ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
-    let ui_active = Arc::new(AtomicBool::new(true));
-    let pause_when_unfocused = is_wayland_session();
+    let window_focused = Arc::new(AtomicBool::new(true));
+    let window_minimized = Arc::new(AtomicBool::new(false));
+    let is_wayland = is_wayland_session();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<String>();
 
     let worker_state = Arc::clone(&shared_state);
     let worker_ctx_slot = Arc::clone(&egui_ctx_slot);
-    let worker_ui_active = Arc::clone(&ui_active);
+    let worker_focused = Arc::clone(&window_focused);
+    let worker_minimized = Arc::clone(&window_minimized);
     std::thread::Builder::new()
         .name("optifi-ipc-worker".to_string())
         .spawn(move || {
@@ -46,7 +48,9 @@ fn main() -> eframe::Result<()> {
                 worker_state,
                 cmd_rx,
                 worker_ctx_slot,
-                worker_ui_active,
+                worker_focused,
+                worker_minimized,
+                is_wayland,
             ));
         })
         .expect("Failed to spawn IPC worker thread");
@@ -58,7 +62,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
             .with_min_inner_size([960.0, 640.0]),
         // Disable blocking EGL vsync waits on Wayland so hidden/unfocused windows never stall pings.
-        vsync: !pause_when_unfocused,
+        vsync: !is_wayland,
         ..Default::default()
     };
 
@@ -76,8 +80,8 @@ fn main() -> eframe::Result<()> {
                 cc,
                 shared_state,
                 cmd_tx,
-                ui_active,
-                pause_when_unfocused,
+                window_focused,
+                window_minimized,
             )))
         }),
     )
