@@ -4,8 +4,8 @@
 
 use crate::config::constants::{
     IPC_CMD_SET_BALANCED, IPC_CMD_SET_BATTERY, IPC_CMD_SET_PERFORMANCE, IPC_PREFIX_BRIDGE_STATS,
-    IPC_PREFIX_HW_STATUS, IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT, IPC_PREFIX_PKT_STATS,
-    IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_STATUS,
+    IPC_PREFIX_ESP_SYS, IPC_PREFIX_HW_STATUS, IPC_PREFIX_MSG, IPC_PREFIX_PKT_EVENT,
+    IPC_PREFIX_PKT_STATS, IPC_PREFIX_TELEMETRY, IPC_PREFIX_WIFI_LIST, IPC_PREFIX_WIFI_STATUS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +98,18 @@ pub struct WifiStatus {
     pub updated_once: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EspSystemStats {
+    pub int_free: u64,
+    pub int_total: u64,
+    pub psram_free: u64,
+    pub psram_total: u64,
+    pub app_bytes: u64,
+    pub part_bytes: u64,
+    pub flash_bytes: u64,
+    pub updated_once: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpcEvent {
     Telemetry(TelemetryData),
@@ -107,6 +119,7 @@ pub enum IpcEvent {
     HwStatus(bool),
     WifiStatus(WifiStatus),
     WifiList(Vec<String>),
+    EspSys(EspSystemStats),
 }
 
 pub fn format_ipc_command(cmd: &str) -> String {
@@ -195,6 +208,20 @@ pub fn parse_ipc_line(line: &str) -> Option<IpcEvent> {
             .filter(|s| !s.is_empty())
             .collect();
         return Some(IpcEvent::WifiList(ssids));
+    } else if payload.starts_with(IPC_PREFIX_ESP_SYS) {
+        let parts: Vec<&str> = payload.split('|').collect();
+        if parts.len() >= 8 {
+            return Some(IpcEvent::EspSys(EspSystemStats {
+                int_free: parts[1].parse::<u64>().unwrap_or(0),
+                int_total: parts[2].parse::<u64>().unwrap_or(0),
+                psram_free: parts[3].parse::<u64>().unwrap_or(0),
+                psram_total: parts[4].parse::<u64>().unwrap_or(0),
+                app_bytes: parts[5].parse::<u64>().unwrap_or(0),
+                part_bytes: parts[6].parse::<u64>().unwrap_or(0),
+                flash_bytes: parts[7].parse::<u64>().unwrap_or(0),
+                updated_once: true,
+            }));
+        }
     }
 
     None
@@ -268,6 +295,19 @@ mod tests {
             ]))
         );
         assert_eq!(parse_ipc_line("MSG|HW_STATUS|1"), Some(IpcEvent::HwStatus(true)));
+        assert_eq!(
+            parse_ipc_line("MSG|ESP_SYS|180000|320000|8100000|8388608|794000|1048576|8388608"),
+            Some(IpcEvent::EspSys(EspSystemStats {
+                int_free: 180000,
+                int_total: 320000,
+                psram_free: 8100000,
+                psram_total: 8388608,
+                app_bytes: 794000,
+                part_bytes: 1048576,
+                flash_bytes: 8388608,
+                updated_once: true,
+            }))
+        );
         assert_eq!(parse_ipc_line("UNKNOWN"), None);
     }
 

@@ -7,7 +7,7 @@ use egui_plot::{Line, Plot, PlotPoints};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
 
-use crate::ipc::protocol::{DriverPreset, PacketEvent, PacketStats};
+use crate::ipc::protocol::{DriverPreset, EspSystemStats, PacketEvent, PacketStats};
 use crate::ui::theme::{
     ACCENT_AMBER, ACCENT_CYAN, ACCENT_EMERALD, ACCENT_RED, ACCENT_VIOLET, BG_CARD, BG_CARD_HOVER,
     BG_CONSOLE, BORDER_AMBER, BORDER_CYAN, BORDER_EMERALD, BORDER_RED, BORDER_SUBTLE, TEXT_MUTED,
@@ -43,13 +43,13 @@ pub fn format_latency(usec: u64) -> (String, &'static str, Color32) {
 pub fn status_badge(ui: &mut Ui, label: &str, active: bool) {
     let (bg, border, text_color) = if active {
         (
-            Color32::from_rgba_premultiplied(6, 78, 92, 50),
+            Color32::from_rgb(8, 34, 44),
             BORDER_CYAN,
             ACCENT_CYAN,
         )
     } else {
         (
-            Color32::from_rgba_premultiplied(90, 18, 26, 40),
+            Color32::from_rgb(40, 14, 18),
             BORDER_RED,
             ACCENT_RED,
         )
@@ -59,7 +59,7 @@ pub fn status_badge(ui: &mut Ui, label: &str, active: bool) {
         .fill(bg)
         .stroke(Stroke::new(1.0, border))
         .rounding(Rounding::same(4.0))
-        .inner_margin(Margin::symmetric(10.0, 4.0))
+        .inner_margin(Margin::symmetric(9.0, 4.0))
         .show(ui, |ui| {
             ui.label(
                 RichText::new(format!(
@@ -87,7 +87,7 @@ pub fn stat_tile(
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::same(14.0))
+        .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
@@ -126,13 +126,13 @@ pub fn stat_tile(
 pub fn status_panel(ui: &mut Ui, label: &str, value: &str, active: bool, warn: bool) {
     let (bg, border, label_color) = if active {
         (
-            Color32::from_rgba_premultiplied(6, 60, 45, 40),
+            Color32::from_rgb(8, 29, 24),
             BORDER_EMERALD,
             ACCENT_EMERALD,
         )
     } else if warn {
         (
-            Color32::from_rgba_premultiplied(60, 42, 6, 36),
+            Color32::from_rgb(36, 26, 8),
             BORDER_AMBER,
             ACCENT_AMBER,
         )
@@ -144,23 +144,26 @@ pub fn status_panel(ui: &mut Ui, label: &str, value: &str, active: bool, warn: b
         .fill(bg)
         .stroke(Stroke::new(1.0, border))
         .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::same(12.0))
+        .inner_margin(Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+            ui.set_min_size(egui::vec2(ui.available_width(), 44.0));
             ui.label(
                 RichText::new(label)
-                    .size(10.0)
+                    .size(9.5)
                     .strong()
                     .monospace()
                     .color(label_color),
             );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(value)
-                    .size(11.0)
-                    .strong()
-                    .monospace()
-                    .color(if active || warn { TEXT_PRIMARY } else { TEXT_MUTED }),
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(value)
+                        .size(11.0)
+                        .strong()
+                        .monospace()
+                        .color(if active || warn { TEXT_PRIMARY } else { TEXT_MUTED }),
+                )
+                .truncate(),
             );
         });
 }
@@ -175,7 +178,7 @@ pub fn preset_card(ui: &mut Ui, preset: DriverPreset, active: bool) -> bool {
                 let hovered = ui.rect_contains_pointer(ui.max_rect());
                 let (bg, border, title_color) = if active {
                     (
-                        Color32::from_rgba_premultiplied(8, 60, 74, 80),
+                        Color32::from_rgb(10, 42, 54),
                         BORDER_CYAN,
                         ACCENT_CYAN,
                     )
@@ -189,13 +192,13 @@ pub fn preset_card(ui: &mut Ui, preset: DriverPreset, active: bool) -> bool {
                     .fill(bg)
                     .stroke(Stroke::new(if active { 1.5 } else { 1.0 }, border))
                     .rounding(Rounding::same(8.0))
-                    .inner_margin(Margin::same(12.0))
+                    .inner_margin(Margin::symmetric(12.0, 9.0))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(preset.label())
-                                    .size(12.0)
+                                    .size(11.5)
                                     .strong()
                                     .monospace()
                                     .color(title_color),
@@ -218,10 +221,9 @@ pub fn preset_card(ui: &mut Ui, preset: DriverPreset, active: bool) -> bool {
                                 }
                             });
                         });
-                        ui.add_space(2.0);
                         ui.label(
                             RichText::new(preset.description())
-                                .size(10.0)
+                                .size(9.5)
                                 .monospace()
                                 .color(TEXT_MUTED),
                         );
@@ -236,14 +238,14 @@ pub fn preset_card(ui: &mut Ui, preset: DriverPreset, active: bool) -> bool {
 
 pub fn arc_gauge(ui: &mut Ui, value: i64, max: i64) {
     let pct = (value.max(0) as f32 / max.max(1) as f32).clamp(0.0, 1.0);
-    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(104.0, 96.0), Sense::hover());
-    let center = Pos2::new(rect.center().x, rect.center().y + 4.0);
-    let radius = 38.0;
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(88.0, 78.0), Sense::hover());
+    let center = Pos2::new(rect.center().x, rect.center().y + 3.0);
+    let radius = 31.0;
     let start_deg = 135.0_f32;
     let sweep_deg = 270.0_f32;
 
     let painter = ui.painter();
-    let segments = 32;
+    let segments = 28;
     let draw_arc = |frac: f32, color: Color32, width: f32| {
         let end_seg = ((segments as f32) * frac).round() as usize;
         if end_seg == 0 {
@@ -261,7 +263,7 @@ pub fn arc_gauge(ui: &mut Ui, value: i64, max: i64) {
         painter.add(egui::Shape::line(pts, Stroke::new(width, color)));
     };
 
-    draw_arc(1.0, Color32::from_rgb(30, 41, 59), 6.0);
+    draw_arc(1.0, Color32::from_rgb(30, 41, 59), 5.5);
     let arc_color = if pct > 0.6 {
         ACCENT_CYAN
     } else if pct > 0.25 {
@@ -269,25 +271,103 @@ pub fn arc_gauge(ui: &mut Ui, value: i64, max: i64) {
     } else {
         ACCENT_RED
     };
-    draw_arc(pct, arc_color, 6.0);
+    draw_arc(pct, arc_color, 5.5);
 
     painter.text(
-        Pos2::new(center.x, center.y - 4.0),
+        Pos2::new(center.x, center.y - 3.0),
         egui::Align2::CENTER_CENTER,
         value.to_string(),
-        egui::FontId::monospace(18.0),
+        egui::FontId::monospace(16.0),
         TEXT_PRIMARY,
     );
     painter.text(
-        Pos2::new(center.x, center.y + 13.0),
+        Pos2::new(center.x, center.y + 11.0),
         egui::Align2::CENTER_CENTER,
         format!("/ {}", max),
-        egui::FontId::monospace(9.0),
+        egui::FontId::monospace(8.5),
         TEXT_MUTED,
     );
 }
 
-pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>) {
+pub fn esp_resources_panel(ui: &mut Ui, sys: &EspSystemStats) {
+    Frame::none()
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(Margin::symmetric(12.0, 9.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("ESP32 MEMORY & FLASH")
+                    .size(10.0)
+                    .strong()
+                    .monospace()
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(4.0);
+            if !sys.updated_once {
+                ui.label(
+                    RichText::new("Waiting for ESP32 sys stats...")
+                        .size(9.5)
+                        .italics()
+                        .monospace()
+                        .color(TEXT_MUTED),
+                );
+                return;
+            }
+
+            let int_used = sys.int_total.saturating_sub(sys.int_free);
+            let psram_used = sys.psram_total.saturating_sub(sys.psram_free);
+            let (int_u_v, int_u_u) = format_bytes(int_used);
+            let (int_t_v, int_t_u) = format_bytes(sys.int_total);
+            let (ps_u_v, ps_u_u) = format_bytes(psram_used);
+            let (ps_t_v, ps_t_u) = format_bytes(sys.psram_total);
+            let (app_v, app_u) = format_bytes(sys.app_bytes);
+            let (part_v, part_u) = format_bytes(sys.part_bytes);
+            let (fl_v, fl_u) = format_bytes(sys.flash_bytes);
+
+            let int_pct = if sys.int_total > 0 {
+                (int_used * 100) / sys.int_total
+            } else {
+                0
+            };
+            let app_pct = if sys.part_bytes > 0 {
+                (sys.app_bytes * 100) / sys.part_bytes
+            } else {
+                0
+            };
+
+            ui.label(
+                RichText::new(format!(
+                    "SRAM  {}{} / {}{} ({}% used)",
+                    int_u_v, int_u_u, int_t_v, int_t_u, int_pct
+                ))
+                .size(9.5)
+                .monospace()
+                .color(ACCENT_CYAN),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "PSRAM {}{} / {}{}",
+                    ps_u_v, ps_u_u, ps_t_v, ps_t_u
+                ))
+                .size(9.5)
+                .monospace()
+                .color(ACCENT_EMERALD),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "FLASH {}{} / {}{} ({}% | {}{} chip)",
+                    app_v, app_u, part_v, part_u, app_pct, fl_v, fl_u
+                ))
+                .size(9.5)
+                .monospace()
+                .color(ACCENT_VIOLET),
+            );
+        });
+}
+
+pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>, plot_height: f32) {
     let has_samples = !samples.is_empty();
     let min_us = samples.iter().copied().fold(f64::INFINITY, f64::min);
     let max_us = samples.iter().copied().fold(0.0_f64, f64::max);
@@ -301,12 +381,13 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>) {
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::same(14.0))
+        .inner_margin(Margin::same(12.0))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("REAL-TIME BRIDGE LATENCY (μs)")
-                        .size(11.0)
+                        .size(10.5)
                         .strong()
                         .monospace()
                         .color(TEXT_MUTED),
@@ -352,7 +433,7 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>) {
                 .allow_zoom(false)
                 .allow_scroll(false)
                 .include_y(0.0)
-                .height(175.0)
+                .height(plot_height.max(180.0))
                 .show(ui, |plot_ui| {
                     plot_ui.line(Line::new(points).color(ACCENT_CYAN).width(2.5));
                 });
@@ -361,16 +442,17 @@ pub fn latency_plot(ui: &mut Ui, samples: &VecDeque<f64>) {
 
 fn proto_pill(ui: &mut Ui, name: &str, count: u64, color: Color32) {
     Frame::none()
-        .fill(Color32::from_rgba_premultiplied(255, 255, 255, 8))
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .fill(Color32::from_rgb(20, 24, 34))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(44, 50, 68)))
         .rounding(Rounding::same(5.0))
-        .inner_margin(Margin::symmetric(8.0, 4.0))
+        .inner_margin(Margin::symmetric(7.0, 3.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(name).size(10.0).strong().monospace().color(color));
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new(name).size(9.5).strong().monospace().color(color));
                 ui.label(
                     RichText::new(count.to_string())
-                        .size(10.0)
+                        .size(9.5)
                         .strong()
                         .monospace()
                         .color(TEXT_PRIMARY),
@@ -379,99 +461,122 @@ fn proto_pill(ui: &mut Ui, name: &str, count: u64, color: Color32) {
         });
 }
 
-pub fn packet_details_panel(ui: &mut Ui, stats: &PacketStats, events: &VecDeque<PacketEvent>) {
+pub fn packet_details_panel(
+    ui: &mut Ui,
+    stats: &PacketStats,
+    events: &VecDeque<PacketEvent>,
+    show_trace: bool,
+) -> bool {
+    let mut toggled = false;
+
     Frame::none()
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::same(14.0))
+        .inner_margin(Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("PACKET & PROTOCOL TELEMETRY")
-                        .size(11.0)
+                    RichText::new("PROTOCOLS")
+                        .size(10.0)
                         .strong()
                         .monospace()
                         .color(TEXT_MUTED),
                 );
+                ui.add_space(6.0);
+                proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
+                proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
+                proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
+                proto_pill(ui, "ICMP", stats.icmp, ACCENT_VIOLET);
+                proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
+                proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    proto_pill(ui, "DROP", stats.dropped, ACCENT_RED);
-                    proto_pill(ui, "OTHER", stats.other, TEXT_MUTED);
-                    proto_pill(ui, "IPV6", stats.ipv6, TEXT_MUTED);
-                    proto_pill(ui, "ARP", stats.arp, ACCENT_AMBER);
-                    proto_pill(ui, "ICMP", stats.icmp, ACCENT_VIOLET);
-                    proto_pill(ui, "DNS", stats.dns, ACCENT_CYAN);
-                    proto_pill(ui, "UDP", stats.udp, ACCENT_EMERALD);
-                    proto_pill(ui, "TCP", stats.tcp, ACCENT_CYAN);
+                    if ui
+                        .button(
+                            RichText::new(if show_trace { "HIDE [P]" } else { "TRACE [P]" })
+                                .size(9.5)
+                                .monospace()
+                                .color(ACCENT_CYAN),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        toggled = true;
+                    }
                 });
             });
 
-            ui.add_space(8.0);
-            Frame::none()
-                .fill(BG_CONSOLE)
-                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                .rounding(Rounding::same(6.0))
-                .inner_margin(Margin::same(8.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    egui::ScrollArea::vertical()
-                        .max_height(130.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if events.is_empty() {
-                                ui.label(
-                                    RichText::new("No packet events captured yet...")
-                                        .size(10.0)
-                                        .italics()
-                                        .monospace()
-                                        .color(TEXT_MUTED),
-                                );
-                            } else {
-                                for ev in events {
-                                    let dir_color = if ev.direction == "TX" {
-                                        ACCENT_CYAN
-                                    } else {
-                                        ACCENT_EMERALD
-                                    };
-                                    let ports = if ev.src_port > 0 || ev.dst_port > 0 {
-                                        format!(":{} -> :{}", ev.src_port, ev.dst_port)
-                                    } else {
-                                        String::new()
-                                    };
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(&ev.direction)
-                                                .size(10.0)
-                                                .strong()
-                                                .monospace()
-                                                .color(dir_color),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!("{:<5}", ev.proto))
-                                                .size(10.0)
-                                                .strong()
-                                                .monospace()
-                                                .color(ACCENT_VIOLET),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!("{:>4} B", ev.bytes))
-                                                .size(10.0)
-                                                .monospace()
-                                                .color(TEXT_PRIMARY),
-                                        );
-                                        if !ports.is_empty() {
+            if show_trace {
+                ui.add_space(6.0);
+                Frame::none()
+                    .fill(BG_CONSOLE)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .rounding(Rounding::same(6.0))
+                    .inner_margin(Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .max_height(105.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if events.is_empty() {
+                                    ui.label(
+                                        RichText::new("No packet events captured yet...")
+                                            .size(9.5)
+                                            .italics()
+                                            .monospace()
+                                            .color(TEXT_MUTED),
+                                    );
+                                } else {
+                                    for ev in events {
+                                        let dir_color = if ev.direction == "TX" {
+                                            ACCENT_CYAN
+                                        } else {
+                                            ACCENT_EMERALD
+                                        };
+                                        let ports = if ev.src_port > 0 || ev.dst_port > 0 {
+                                            format!(":{} -> :{}", ev.src_port, ev.dst_port)
+                                        } else {
+                                            String::new()
+                                        };
+                                        ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new(ports)
-                                                    .size(10.0)
+                                                RichText::new(&ev.direction)
+                                                    .size(9.5)
+                                                    .strong()
                                                     .monospace()
-                                                    .color(TEXT_MUTED),
+                                                    .color(dir_color),
                                             );
-                                        }
-                                    });
+                                            ui.label(
+                                                RichText::new(format!("{:<5}", ev.proto))
+                                                    .size(9.5)
+                                                    .strong()
+                                                    .monospace()
+                                                    .color(ACCENT_VIOLET),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!("{:>4} B", ev.bytes))
+                                                    .size(9.5)
+                                                    .monospace()
+                                                    .color(TEXT_PRIMARY),
+                                            );
+                                            if !ports.is_empty() {
+                                                ui.label(
+                                                    RichText::new(ports)
+                                                        .size(9.5)
+                                                        .monospace()
+                                                        .color(TEXT_MUTED),
+                                                );
+                                            }
+                                        });
+                                    }
                                 }
-                            }
-                        });
-                });
+                            });
+                    });
+            }
         });
+
+    toggled
 }

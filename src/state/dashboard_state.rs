@@ -14,7 +14,8 @@ use crate::config::constants::{
     PPS_BUCKET_COUNT,
 };
 use crate::ipc::protocol::{
-    BridgeStats, DriverPreset, IpcEvent, PacketEvent, PacketStats, TelemetryData, WifiStatus,
+    BridgeStats, DriverPreset, EspSystemStats, IpcEvent, PacketEvent, PacketStats, TelemetryData,
+    WifiStatus,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +62,7 @@ pub struct DashboardState {
     pub bridge_stats: BridgeStats,
     pub packet_stats: PacketStats,
     pub wifi_status: WifiStatus,
+    pub esp_sys: EspSystemStats,
     pub avg_latency_us: u64,
     pub rolling_pps: u64,
     pub latency_history: VecDeque<f64>,
@@ -88,6 +90,7 @@ impl Default for DashboardState {
             bridge_stats: BridgeStats::default(),
             packet_stats: PacketStats::default(),
             wifi_status: WifiStatus::default(),
+            esp_sys: EspSystemStats::default(),
             avg_latency_us: 0,
             rolling_pps: 0,
             latency_history: VecDeque::with_capacity(MAX_LATENCY_SAMPLES),
@@ -177,6 +180,9 @@ impl DashboardState {
                 self.is_scanning = false;
                 self.wifi_list = ssids;
                 self.push_log(format!("WIFI: Scan complete, found {} networks", count));
+            }
+            IpcEvent::EspSys(sys) => {
+                self.esp_sys = sys;
             }
         }
     }

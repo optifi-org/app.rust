@@ -35,6 +35,7 @@ pub const IPC_PREFIX_PKT_EVENT: &str = "PKT_EVENT|";
 pub const IPC_PREFIX_HW_STATUS: &str = "HW_STATUS|";
 pub const IPC_PREFIX_WIFI_STATUS: &str = "WIFI_STATUS|";
 pub const IPC_PREFIX_WIFI_LIST: &str = "WIFI_LIST|";
+pub const IPC_PREFIX_ESP_SYS: &str = "ESP_SYS|";
 
 // Aggregation & history caps
 pub const UI_BATCH_INTERVAL_MS: u64 = 50; // 20Hz aggregation cadence
